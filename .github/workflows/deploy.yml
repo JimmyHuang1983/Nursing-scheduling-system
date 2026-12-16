@@ -27,12 +27,11 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20' # 建議使用 LTS 版本
-          cache: 'npm'
+          node-version: '20'
           
-      # 步驟 3: 安裝專案依賴套件
+      # 步驟 3: 強制安裝所有依賴套件 (包含 devDependencies)
       - name: Install dependencies
-        run: npm install
+        run: npm install --include=dev
         
       # 步驟 4: 執行建置，並注入您的 API 金鑰
       - name: Build
@@ -44,7 +43,7 @@ jobs:
           VITE_MESSAGING_SENDER_ID: ${{ secrets.VITE_MESSAGING_SENDER_ID }}
           VITE_APP_ID: ${{ secrets.VITE_APP_ID }}
           VITE_MEASUREMENT_ID: ${{ secrets.VITE_MEASUREMENT_ID }}
-        run: npm run build
+        run: npx vite build
 
       # 步驟 5: 將建置好的 dist 資料夾打包
       - name: Upload artifact
