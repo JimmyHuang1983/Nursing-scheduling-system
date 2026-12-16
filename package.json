@@ -1,36 +1,34 @@
 {
-  "name": "nursing-scheduling-system",
-  "private": true,
-  "version": "0.0.0",
-  "type": "module",
-  "homepage": "https://jimmyhuang1983.github.io/Nursing-scheduling-system",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "lint": "eslint .",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "dayjs": "^1.11.13",
-    "file-saver": "^2.0.5",
-    "firebase": "^12.1.0",
-    "flatted": "^3.4.4",
-    "protobufjs": "^7.6.6",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "@vitejs/plugin-react": "^4.6.0",
-    "vite": "^7.0.6"
-  },
-  "devDependencies": {
-    "@eslint/js": "^9.30.1",
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    
-    "eslint": "^9.30.1",
-    "eslint-plugin-react-hooks": "^5.2.0",
-    "eslint-plugin-react-refresh": "^0.4.20",
-    "gh-pages": "^6.3.0",
-    "globals": "^16.3.0",
-    
-  }
+"name": "nursing-scheduling-system",
+"private": true,
+"version": "0.0.0",
+"type": "module",
+"homepage": "https://jimmyhuang1983.github.io/Nursing-scheduling-system",
+"scripts": {
+"dev": "vite",
+"build": "vite build",
+"lint": "eslint .",
+"preview": "vite preview"
+},
+"dependencies": {
+"@vitejs/plugin-react": "^4.6.0",
+"dayjs": "^1.11.13",
+"file-saver": "^2.0.5",
+"firebase": "^12.1.0",
+"flatted": "^3.4.4",
+"protobufjs": "^7.6.6",
+"react": "^19.1.0",
+"react-dom": "^19.1.0",
+"vite": "^7.0.6"
+},
+"devDependencies": {
+"@eslint/js": "^9.30.1",
+"@types/react": "^19.1.8",
+"@types/react-dom": "^19.1.6",
+"eslint": "^9.30.1",
+"eslint-plugin-react-hooks": "^5.2.0",
+"eslint-plugin-react-refresh": "^0.4.20",
+"gh-pages": "^6.3.0",
+"globals": "^16.3.0"
+}
 }
