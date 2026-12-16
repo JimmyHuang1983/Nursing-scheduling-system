@@ -26,6 +26,9 @@ const Modal = ({ title, children, onClose }) => (
 function NurseScheduleApp({ user }) {
   const [nurseNames, setNurseNames] = useState('');
   const [availableShifts, setAvailableShifts] = useState({ D: [], E: [], N: [], Fn: [] });
+  // v8.1 新增：護理師特殊排班身分 Tag { [name]: { type: 'ND' | 'HALF' | 'UN', maxWorkDays?: number } }
+  const [nurseTags, setNurseTags] = useState({});
+
   const [schedule, setSchedule] = useState({
     __meta: { year: new Date().getFullYear(), month: new Date().getMonth() },
   });
@@ -43,7 +46,7 @@ function NurseScheduleApp({ user }) {
     maxConsecutive: 5,
   });
 
-  // --- v8.0 新增：阿長公告區與預假(R)限制設定 ---
+  // --- v8.0 阿長公告區與預假(R)限制設定 ---
   const [announcement, setAnnouncement] = useState(
     '本月請於 20 號前完成預班，特殊情況請先與護理長溝通。'
   );
@@ -52,7 +55,7 @@ function NurseScheduleApp({ user }) {
     maxDailyR: 2, // 單日全院預假(R)上限
   });
 
-  // --- v8.0 新增：雲端範本儲存狀態提示 ---
+  // --- 雲端範本儲存狀態提示 ---
   const [templateStatus, setTemplateStatus] = useState('');
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -75,7 +78,7 @@ function NurseScheduleApp({ user }) {
     }
   }, [isDarkMode]);
 
-  // --- v8.0 新增：儲存設定檔至 Firebase Firestore ---
+  // --- 儲存設定檔至 Firebase Firestore (含 nurseTags) ---
   const handleSaveTemplate = async () => {
     if (!user) return;
     setTemplateStatus('儲存中...');
@@ -84,6 +87,7 @@ function NurseScheduleApp({ user }) {
       await setDoc(templateRef, {
         nurseNames,
         availableShifts,
+        nurseTags,
         params,
         announcement,
         leaveLimits,
@@ -98,7 +102,7 @@ function NurseScheduleApp({ user }) {
     }
   };
 
-  // --- v8.0 新增：從 Firebase Firestore 載入設定檔 ---
+  // --- 從 Firebase Firestore 載入設定檔 (含 nurseTags) ---
   const handleLoadTemplate = async () => {
     if (!user) return;
     setTemplateStatus('載入中...');
@@ -109,6 +113,7 @@ function NurseScheduleApp({ user }) {
         const data = snap.data();
         if (data.nurseNames !== undefined) setNurseNames(data.nurseNames);
         if (data.availableShifts) setAvailableShifts(data.availableShifts);
+        if (data.nurseTags) setNurseTags(data.nurseTags);
         if (data.params) setParams(data.params);
         if (data.announcement !== undefined) setAnnouncement(data.announcement);
         if (data.leaveLimits) setLeaveLimits(data.leaveLimits);
@@ -145,7 +150,8 @@ function NurseScheduleApp({ user }) {
       availableShifts,
       daysInMonth,
       params,
-      mutualSupport
+      mutualSupport,
+      nurseTags
     );
     setSchedule(newSchedule);
   };
@@ -164,7 +170,7 @@ function NurseScheduleApp({ user }) {
     }
     const nurseList = Object.keys(schedule).filter((key) => key !== '__meta');
     const data = [];
-    const header = ['護理師'];
+    const header = ['護理師', '特殊身分'];
     for (let i = 1; i <= daysInMonth; i++) {
       header.push(String(i));
     }
@@ -174,7 +180,13 @@ function NurseScheduleApp({ user }) {
       const offDays = schedule[nurse].filter(
         (s) => s === 'OFF' || s === 'R' || s === '公'
       ).length;
-      const row = [nurse, ...schedule[nurse], offDays];
+      const tag = nurseTags[nurse];
+      let tagLabel = '';
+      if (tag?.type === 'ND') tagLabel = 'ND';
+      else if (tag?.type === 'HALF') tagLabel = '半';
+      else if (tag?.type === 'UN') tagLabel = `UN(${tag.maxWorkDays ?? 10}天)`;
+
+      const row = [nurse, tagLabel, ...schedule[nurse], offDays];
       data.push(row);
     });
     const ws = window.XLSX.utils.aoa_to_sheet(data);
@@ -234,12 +246,16 @@ function NurseScheduleApp({ user }) {
 
   const runOptimizationSwap = (currentSchedule) => {
     const nurseList = Object.keys(currentSchedule).filter((k) => k !== '__meta');
-    const eNurses = nurseList.filter((nurse) => availableShifts['E']?.includes(nurse));
-    const nNurses = nurseList.filter((nurse) => availableShifts['N']?.includes(nurse));
+    // 排除半職與 UN 人員參與夜班交換
+    const regularList = nurseList.filter(
+      (n) => nurseTags[n]?.type !== 'HALF' && nurseTags[n]?.type !== 'UN'
+    );
+    const eNurses = regularList.filter((nurse) => availableShifts['E']?.includes(nurse));
+    const nNurses = regularList.filter((nurse) => availableShifts['N']?.includes(nurse));
 
     if (eNurses.length < 2 || nNurses.length === 0) return null;
 
-    const currentCounts = getShiftCounts(currentSchedule, nurseList);
+    const currentCounts = getShiftCounts(currentSchedule, regularList);
     const donors = eNurses
       .filter((n) => (currentCounts[n]?.off || 0) > params.minOff)
       .sort((a, b) => (currentCounts[b]?.off || 0) - (currentCounts[a]?.off || 0));
@@ -353,7 +369,18 @@ function NurseScheduleApp({ user }) {
                 <strong>步驟一：公告與條件設定</strong> - 在畫面頂端設定阿長公告、預假(R)上限，以及每日各班別人力需求與應休天數。
               </li>
               <li>
-                <strong>步驟二：建立人力 Pool 與班別資格</strong> - 輸入護理師名單後，可直接點擊/懸停人名標籤指派班別，或點選下方班別框開啟「連續點名批次指派」。
+                <strong>步驟二：建立人力 Pool 與特殊身分</strong> - 滑鼠移過或點擊人名標籤，除了可勾選班別外，還可設定特殊排班屬性：
+                <ul>
+                  <li>
+                    <strong>ND（見紅就休）</strong>：週六、週日及 2025～2027 台灣國定假日強制休假。
+                  </li>
+                  <li>
+                    <strong>半（半職人員）</strong>：本月最多僅排「應上班天數的一半」。
+                  </li>
+                  <li>
+                    <strong>UN（非假日＋自訂天數）</strong>：見紅就休，且可自訂本月最多上班天數。
+                  </li>
+                </ul>
               </li>
               <li>
                 <strong>步驟三：雲端儲存設定</strong> - 可隨時點擊「儲存目前設定」，下次登入直接一鍵載入。
@@ -373,52 +400,30 @@ function NurseScheduleApp({ user }) {
             <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace', fontSize: '14px' }}>
               {`AI 護理排班系統 - 版本歷史紀錄
 
-### v8.0 (當前版本)
+### v8.1 (當前版本)
+- 新增人力 Pool 特殊排班屬性 Tag：「ND (見紅就休)」、「半 (半職)」、「UN (見紅休＋自訂上班天數)」
+- 內建 2025～2027 年台灣國定假日資料庫（元旦、春節、228、清明、勞動節、端午、中秋、國慶等）
+- 表格表頭自動標示國定假日與週末紅字，並新增紅字違規與上班天數超標防呆警示
+- 雲端儲存/載入與 Excel 匯出完整支援特殊排班屬性
+
+### v8.0
 - 全新「混合模式人力 Pool」，支援人名標籤微選單與連續點名批次指派
 - 新增「阿長排班公告區」與「預假(R)上限防呆機制」
 - 新增 Firebase 雲端儲存與載入設定檔功能
-- 排班表格升級「雙向凍結窗格」（凍結日期/星期列與姓名欄）
-- 新增「十字準心高亮」、「斑馬紋與週末底色」及「個人聚焦模式」
+- 排班表格升級「雙向凍結窗格」、「十字準心高亮」及「個人聚焦模式」
 
 ### v7.1
-- 新增漢堡設定選單 (深色模式, 使用說明, 版本歷史, 問題回報, 關於)
-- 新增「Fn 班後不能接 D 班」的排班規則與視覺提示
-- 在班表表頭新增「星期幾」資訊列
-- 修正 Fn 班總計在週末的 Highlight 邏輯
-- 調整班別下拉選單順序
+- 新增漢堡設定選單、Fn 班後不能接 D 班規則與星期列
 
 ### v7.0 
-- 新增「一鍵優化夜班」功能，自動多次執行交換邏輯以平衡休假
-- 新增使用者預填班別 Highlight 功能，方便手動微調
-- 新增「人力過剩」的黃底 Highlight 警示
-
-### v6.0
-- 成功整合 Firebase Firestore 資料庫
-- 實現使用者「一個月試用期」與管理員「永久使用權」
-
-### v5.0
-- 成功整合 Firebase Authentication，實現安全的 Google 帳號登入/登出
-- 引入環境變數 (.env.local) 與 GitHub Secrets，安全管理 API 金鑰
-
-### v4.0
-- 建立穩定、可用的核心排班功能，新增「夜班人力支援優化」按鈕
-- 修復並保留「公」假，確保使用者預排的公假不會被 AI 演算法覆蓋
-
-### v3.0
-- 大幅優化排班演算法，引入綜合評分機制確保休假天數公平
-
-### v2.0
-- 實現人力不足、休假不足與連續上班超時的紅底警示功能與 Excel 匯出
-
-### v1.0
-- 專案初始化與自動化部署流程建置`}
+- 新增「一鍵優化夜班」與預填班別 Highlight 功能`}
             </pre>
           </Modal>
         );
       case 'about':
         return (
           <Modal title="關於本系統" onClose={() => setModalContent(null)}>
-            <p>AI 護理排班系統 v8.0</p>
+            <p>AI 護理排班系統 v8.1</p>
             <p>開發者： JimmyHuang1983</p>
           </Modal>
         );
@@ -502,7 +507,7 @@ function NurseScheduleApp({ user }) {
         </div>
         <h1>
           AI 護理排班系統
-          <span className="version-tag">v8.0</span>
+          <span className="version-tag">v8.1</span>
         </h1>
         <div className="user-info">
           <span>歡迎, {user.displayName || user.email}</span>
@@ -511,7 +516,7 @@ function NurseScheduleApp({ user }) {
       </div>
 
       <div className="main-content">
-        {/* v8.0 新增：阿長排班公告與預假限制設定區 */}
+        {/* 阿長排班公告與預假限制設定區 */}
         <div className="announcement-panel">
           <div className="announcement-text-area">
             <label htmlFor="head-nurse-announcement">
@@ -641,6 +646,8 @@ function NurseScheduleApp({ user }) {
           setNurseNames={setNurseNames}
           availableShifts={availableShifts}
           setAvailableShifts={setAvailableShifts}
+          nurseTags={nurseTags}
+          setNurseTags={setNurseTags}
           onConfirm={handleConfirm}
           setParams={setParams}
           onSaveTemplate={handleSaveTemplate}
@@ -670,6 +677,7 @@ function NurseScheduleApp({ user }) {
             params={params}
             userPrefills={userPrefills}
             leaveLimits={leaveLimits}
+            nurseTags={nurseTags}
           />
         )}
       </div>

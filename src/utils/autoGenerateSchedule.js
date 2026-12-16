@@ -1,206 +1,280 @@
-function autoGenerateSchedule(scheduleData, availableShifts, daysInMonth, params, mutualSupport) {
-    // 從傳入的資料中獲取元數據
-    const { year, month } = scheduleData.__meta;
-    const userPrefilledSchedule = JSON.parse(JSON.stringify(scheduleData));
-    delete userPrefilledSchedule.__meta;
+import { isRedDay } from './taiwanHolidays';
 
-    const nurses = Object.keys(userPrefilledSchedule);
-    const { minOff, maxConsecutive } = params;
+function autoGenerateSchedule(
+  scheduleData,
+  availableShifts,
+  daysInMonth,
+  params,
+  mutualSupport,
+  nurseTags = {}
+) {
+  // 從傳入的資料中獲取元數據
+  const { year, month } = scheduleData.__meta;
+  const userPrefilledSchedule = JSON.parse(JSON.stringify(scheduleData));
+  delete userPrefilledSchedule.__meta;
 
-    // --- 輔助函式 ---
-    const isWeekday = (day) => {
-        const date = new Date(year, month, day + 1);
-        const dayOfWeek = date.getDay(); // 0=Sun, 6=Sat
-        return dayOfWeek >= 1 && dayOfWeek <= 5;
-    };
+  const nurses = Object.keys(userPrefilledSchedule);
+  const { minOff, maxConsecutive } = params;
+  const normalMaxWorkDays = Math.max(0, daysInMonth - minOff);
 
-    const getShiftCounts = (sch, nurseList) => {
-        const counts = {};
-        nurseList.forEach(nurse => {
-            counts[nurse] = { D: 0, E: 0, N: 0, Fn: 0, OFF: 0, R: 0, '公': 0, work: 0, off: 0 };
-            if (sch[nurse]) {
-                sch[nurse].forEach(shift => {
-                    if (counts[nurse][shift] !== undefined) counts[nurse][shift]++;
-                    if (['D', 'E', 'N', 'Fn'].includes(shift)) counts[nurse].work++;
-                    else if (['OFF', 'R', '公'].includes(shift)) counts[nurse].off++;
-                });
-            }
+  // --- v8.1 特殊身分規則輔助函式 ---
+  const getNurseTag = (nurse) => nurseTags[nurse] || null;
+
+  // 判斷該護理師某天是否因「見紅就休 (ND / UN)」而不可排班
+  const isBlockedByRedDay = (nurse, day) => {
+    const tag = getNurseTag(nurse);
+    if (!tag) return false;
+    if (tag.type === 'ND' || tag.type === 'UN') {
+      return isRedDay(year, month, day);
+    }
+    return false;
+  };
+
+  // 取得該護理師本月「最多可上班天數上限」
+  const getMaxWorkDays = (nurse) => {
+    const tag = getNurseTag(nurse);
+    if (!tag) return Infinity;
+    if (tag.type === 'HALF') {
+      return Math.floor(normalMaxWorkDays / 2);
+    }
+    if (tag.type === 'UN') {
+      return tag.maxWorkDays !== undefined ? Number(tag.maxWorkDays) : 10;
+    }
+    return Infinity;
+  };
+
+  // 判斷該護理師是否為特殊身分（不應納入一般人的公平性補休或強制塞班交換）
+  const hasSpecialWorkCap = (nurse) => {
+    const tag = getNurseTag(nurse);
+    return tag && (tag.type === 'HALF' || tag.type === 'UN');
+  };
+
+  const getShiftCounts = (sch, nurseList) => {
+    const counts = {};
+    nurseList.forEach((nurse) => {
+      counts[nurse] = { D: 0, E: 0, N: 0, Fn: 0, OFF: 0, R: 0, 公: 0, work: 0, off: 0 };
+      if (sch[nurse]) {
+        sch[nurse].forEach((shift) => {
+          if (counts[nurse][shift] !== undefined) counts[nurse][shift]++;
+          if (['D', 'E', 'N', 'Fn'].includes(shift)) counts[nurse].work++;
+          else if (['OFF', 'R', '公'].includes(shift)) counts[nurse].off++;
         });
-        return counts;
-    };
+      }
+    });
+    return counts;
+  };
 
-    const checkConsecutive = (sch, nurse, day) => {
-        let consecutive = 0;
-        for (let i = day - 1; i >= 0; i--) {
-            if (['D', 'E', 'N', 'Fn'].includes(sch[nurse][i])) consecutive++;
-            else break;
+  const checkConsecutive = (sch, nurse, day) => {
+    let consecutive = 0;
+    for (let i = day - 1; i >= 0; i--) {
+      if (['D', 'E', 'N', 'Fn'].includes(sch[nurse][i])) consecutive++;
+      else break;
+    }
+    return consecutive < maxConsecutive;
+  };
+
+  // 檢查班別銜接是否合法 (包含 Fn -> D 規則)
+  const isShiftSequenceValid = (schedule, nurse, day, newShift) => {
+    if (['OFF', 'R', '公', ''].includes(newShift)) return true;
+    if (day > 0) {
+      const prevShift = schedule[nurse][day - 1];
+      if (prevShift === 'N' && (newShift === 'D' || newShift === 'E' || newShift === 'Fn'))
+        return false;
+      if (prevShift === 'E' && newShift === 'D') return false;
+      if (prevShift === 'Fn' && newShift === 'D') return false;
+    }
+    if (day < daysInMonth - 1) {
+      const nextShift = schedule[nurse][day + 1];
+      if (newShift === 'N' && (nextShift === 'D' || nextShift === 'E' || nextShift === 'Fn'))
+        return false;
+    }
+    return true;
+  };
+
+  // 綜合檢查：某位護理師在某天是否可以接指定班別
+  const canAssignShift = (currentSchedule, nurse, day, shift, currentWorkCount) => {
+    if (currentSchedule[nurse][day] !== '') return false;
+    if (!availableShifts[shift]?.includes(nurse)) return false;
+    if (isBlockedByRedDay(nurse, day)) return false;
+    if (currentWorkCount >= getMaxWorkDays(nurse)) return false;
+    if (!checkConsecutive(currentSchedule, nurse, day)) return false;
+    if (!isShiftSequenceValid(currentSchedule, nurse, day, shift)) return false;
+    return true;
+  };
+
+  // --- 演算法主體 ---
+  let bestSchedule = {};
+  let bestScore = Infinity;
+
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const currentSchedule = JSON.parse(JSON.stringify(userPrefilledSchedule));
+    const shuffledNurses = [...nurses].sort(() => Math.random() - 0.5);
+
+    // 步驟 0: 先將「ND」與「UN」人員在紅字假日（週六日 + 2025~2027國定假日）的空格直接填上 'OFF'
+    shuffledNurses.forEach((nurse) => {
+      for (let day = 0; day < daysInMonth; day++) {
+        if (currentSchedule[nurse][day] === '' && isBlockedByRedDay(nurse, day)) {
+          currentSchedule[nurse][day] = 'OFF';
         }
-        return consecutive < maxConsecutive;
-    };
+      }
+    });
 
-    // 檢查班別銜接是否合法 (加入 Fn -> D 規則)
-    const isShiftSequenceValid = (schedule, nurse, day, newShift) => {
-        if (['OFF', 'R', '公', ''].includes(newShift)) return true;
-        if (day > 0) {
-            const prevShift = schedule[nurse][day - 1];
-            if (prevShift === 'N' && (newShift === 'D' || newShift === 'E' || newShift === 'Fn')) return false;
-            if (prevShift === 'E' && newShift === 'D') return false;
-            if (prevShift === 'Fn' && newShift === 'D') return false; // 新增規則
+    // 步驟 1: **人力優先**，填滿每日各班別基礎人力
+    for (let day = 0; day < daysInMonth; day++) {
+      const shiftsInOrder = ['Fn', 'N', 'E', 'D'];
+      for (const shift of shiftsInOrder) {
+        const required = params[shift];
+        let assignedCount = nurses.filter((n) => currentSchedule[n][day] === shift).length;
+
+        const shiftCounts = getShiftCounts(currentSchedule, shuffledNurses);
+        const candidates = shuffledNurses
+          .filter((n) => canAssignShift(currentSchedule, n, day, shift, shiftCounts[n].work))
+          .sort((a, b) => shiftCounts[a].work - shiftCounts[b].work);
+
+        for (const candidate of candidates) {
+          if (assignedCount >= required) break;
+          currentSchedule[candidate][day] = shift;
+          assignedCount++;
         }
-        if (day < daysInMonth - 1) {
-            const nextShift = schedule[nurse][day + 1];
-            if (newShift === 'N' && (nextShift === 'D' || nextShift === 'E' || nextShift === 'Fn')) return false;
-        }
-        return true;
-    };
-
-    // --- 演算法主體 ---
-    let bestSchedule = {};
-    let bestScore = Infinity;
-
-    for (let attempt = 0; attempt < 20; attempt++) {
-        const currentSchedule = JSON.parse(JSON.stringify(userPrefilledSchedule));
-        const shuffledNurses = [...nurses].sort(() => Math.random() - 0.5);
-
-        // 步驟 1: **人力優先**，填滿每日各班別基礎人力
-        for (let day = 0; day < daysInMonth; day++) {
-            const shiftsInOrder = ['Fn', 'N', 'E', 'D'];
-            for (const shift of shiftsInOrder) {
-                const required = params[shift];
-                let assignedCount = nurses.filter(n => currentSchedule[n][day] === shift).length;
-                
-                const shiftCounts = getShiftCounts(currentSchedule, shuffledNurses);
-                const candidates = shuffledNurses
-                    .filter(n => 
-                        currentSchedule[n][day] === '' && 
-                        availableShifts[shift]?.includes(n) && 
-                        checkConsecutive(currentSchedule, n, day) &&
-                        isShiftSequenceValid(currentSchedule, n, day, shift)
-                    )
-                    .sort((a, b) => shiftCounts[a].work - shiftCounts[b].work);
-
-                for(const candidate of candidates) {
-                    if (assignedCount >= required) break;
-                    currentSchedule[candidate][day] = shift;
-                    assignedCount++;
-                }
-            }
-        }
-
-        // 步驟 2: **公平性調整**，優先把休假補滿
-        shuffledNurses.forEach(nurse => {
-            let shiftCounts = getShiftCounts(currentSchedule, nurses);
-            let currentOffs = shiftCounts[nurse].off;
-            if (currentOffs < minOff) {
-                for (let day = 0; day < daysInMonth; day++) {
-                    if (currentSchedule[nurse][day] === '' && currentOffs < minOff) {
-                        currentSchedule[nurse][day] = 'OFF';
-                        currentOffs++;
-                    }
-                }
-            }
-        });
-
-        // 步驟 3: 將所有剩餘的空格都先填上 'OFF'
-        shuffledNurses.forEach(nurse => {
-            for (let day = 0; day < daysInMonth; day++) {
-                if (currentSchedule[nurse][day] === '') {
-                    currentSchedule[nurse][day] = 'OFF';
-                }
-            }
-        });
-        
-        // 步驟 4: **夜班人力互相支援 (Swap)**
-        if (mutualSupport) {
-            for (let day = 0; day < daysInMonth; day++) {
-                let currentNCount = nurses.filter(n => currentSchedule[n][day] === 'N').length;
-                
-                while (currentNCount < params.N) {
-                    const finalCounts = getShiftCounts(currentSchedule, nurses);
-                    
-                    const candidates = shuffledNurses
-                        .filter(nurse => 
-                            userPrefilledSchedule[nurse][day] === '' &&
-                            currentSchedule[nurse][day] === 'OFF' &&
-                            availableShifts['E']?.includes(nurse) &&
-                            finalCounts[nurse].off > minOff &&
-                            (day + 1 >= daysInMonth || currentSchedule[nurse][day + 1] !== 'E') &&
-                            (day === 0 || currentSchedule[nurse][day - 1] !== 'E') &&
-                            checkConsecutive(currentSchedule, nurse, day)
-                        )
-                        .sort((a, b) => finalCounts[b].off - finalCounts[a].off);
-
-                    if (candidates.length > 0) {
-                        const supportNurse = candidates[0];
-                        currentSchedule[supportNurse][day] = 'N';
-                        currentNCount++;
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
-        
-        // 步驟 5: **最終公平性優化 (Swap)**
-        for(let i=0; i<50; i++) { 
-            const finalCounts = getShiftCounts(currentSchedule, nurses);
-            const sortedByOff = Object.entries(finalCounts).sort(([, a], [, b]) => a.off - b.off);
-            if (sortedByOff.length < 2) break;
-
-            const leastRestedNurse = sortedByOff[0][0];
-            const mostRestedNurse = sortedByOff[sortedByOff.length - 1][0];
-
-            if (finalCounts[mostRestedNurse].off - finalCounts[leastRestedNurse].off > 1) {
-                let swapped = false;
-                for (let day = 0; day < daysInMonth; day++) {
-                    const mostShift = currentSchedule[mostRestedNurse][day];
-                    const leastShift = currentSchedule[leastRestedNurse][day];
-                    
-                    const mostWasPrefilled = userPrefilledSchedule[mostRestedNurse][day] !== '';
-                    const leastWasPrefilled = userPrefilledSchedule[leastRestedNurse][day] !== '';
-
-                    if (!mostWasPrefilled && !leastWasPrefilled && mostShift === 'OFF' && ['D', 'E', 'N', 'Fn'].includes(leastShift)) {
-                        if (availableShifts[leastShift]?.includes(mostRestedNurse) && checkConsecutive(currentSchedule, mostRestedNurse, day)) {
-                           currentSchedule[mostRestedNurse][day] = leastShift;
-                           currentSchedule[leastRestedNurse][day] = 'OFF';
-                           swapped = true;
-                           break;
-                        }
-                    }
-                }
-                if (!swapped) break;
-            } else {
-                break;
-            }
-        }
-
-        // --- 最終評分 ---
-        let shortage = 0;
-        for (let day = 0; day < daysInMonth; day++) {
-            for (const shift of ['D', 'E', 'N', 'Fn']) {
-                const required = params[shift];
-                const actual = nurses.filter(n => currentSchedule[n][day] === shift).length;
-                if (actual < required) shortage += (required - actual);
-            }
-        }
-        
-        const finalShiftCounts = getShiftCounts(currentSchedule, nurses);
-        const offDaysArray = Object.values(finalShiftCounts).map(counts => counts.off);
-        const averageOffDays = offDaysArray.reduce((sum, val) => sum + val, 0) / (offDaysArray.length || 1);
-        const variance = offDaysArray.reduce((sum, val) => sum + Math.pow(val - averageOffDays, 2), 0) / (offDaysArray.length || 1);
-        
-        const totalScore = shortage * 1000 + variance;
-        
-        if (totalScore < bestScore) {
-            bestScore = totalScore;
-            bestSchedule = JSON.parse(JSON.stringify(currentSchedule));
-        }
+      }
     }
 
-    // 將元數據加回去
-    bestSchedule.__meta = { year, month };
-    return bestSchedule;
+    // 步驟 2: **公平性調整**，優先把休假補滿
+    shuffledNurses.forEach((nurse) => {
+      const shiftCounts = getShiftCounts(currentSchedule, nurses);
+      let currentOffs = shiftCounts[nurse].off;
+      const targetMinOff = hasSpecialWorkCap(nurse)
+        ? Math.max(minOff, daysInMonth - getMaxWorkDays(nurse))
+        : minOff;
+
+      if (currentOffs < targetMinOff) {
+        for (let day = 0; day < daysInMonth; day++) {
+          if (currentSchedule[nurse][day] === '' && currentOffs < targetMinOff) {
+            currentSchedule[nurse][day] = 'OFF';
+            currentOffs++;
+          }
+        }
+      }
+    });
+
+    // 步驟 3: 將所有剩餘的空格都先填上 'OFF'
+    shuffledNurses.forEach((nurse) => {
+      for (let day = 0; day < daysInMonth; day++) {
+        if (currentSchedule[nurse][day] === '') {
+          currentSchedule[nurse][day] = 'OFF';
+        }
+      }
+    });
+
+    // 步驟 4: **夜班人力互相支援 (Swap)**
+    if (mutualSupport) {
+      for (let day = 0; day < daysInMonth; day++) {
+        let currentNCount = nurses.filter((n) => currentSchedule[n][day] === 'N').length;
+
+        while (currentNCount < params.N) {
+          const finalCounts = getShiftCounts(currentSchedule, nurses);
+
+          const candidates = shuffledNurses
+            .filter(
+              (nurse) =>
+                userPrefilledSchedule[nurse][day] === '' &&
+                currentSchedule[nurse][day] === 'OFF' &&
+                availableShifts['E']?.includes(nurse) &&
+                !isBlockedByRedDay(nurse, day) &&
+                finalCounts[nurse].work < getMaxWorkDays(nurse) &&
+                finalCounts[nurse].off > minOff &&
+                (day + 1 >= daysInMonth || currentSchedule[nurse][day + 1] !== 'E') &&
+                (day === 0 || currentSchedule[nurse][day - 1] !== 'E') &&
+                checkConsecutive(currentSchedule, nurse, day)
+            )
+            .sort((a, b) => finalCounts[b].off - finalCounts[a].off);
+
+          if (candidates.length > 0) {
+            const supportNurse = candidates[0];
+            currentSchedule[supportNurse][day] = 'N';
+            currentNCount++;
+          } else {
+            break;
+          }
+        }
+      }
+    }
+
+    // 步驟 5: **最終公平性優化 (Swap)** (僅針對一般正職人員平衡休假，不動半職與UN人員)
+    const regularNurses = nurses.filter((n) => !hasSpecialWorkCap(n));
+    for (let i = 0; i < 50; i++) {
+      if (regularNurses.length < 2) break;
+      const finalCounts = getShiftCounts(currentSchedule, regularNurses);
+      const sortedByOff = Object.entries(finalCounts).sort(([, a], [, b]) => a.off - b.off);
+
+      const leastRestedNurse = sortedByOff[0][0];
+      const mostRestedNurse = sortedByOff[sortedByOff.length - 1][0];
+
+      if (finalCounts[mostRestedNurse].off - finalCounts[leastRestedNurse].off > 1) {
+        let swapped = false;
+        for (let day = 0; day < daysInMonth; day++) {
+          const mostShift = currentSchedule[mostRestedNurse][day];
+          const leastShift = currentSchedule[leastRestedNurse][day];
+
+          const mostWasPrefilled = userPrefilledSchedule[mostRestedNurse][day] !== '';
+          const leastWasPrefilled = userPrefilledSchedule[leastRestedNurse][day] !== '';
+
+          if (
+            !mostWasPrefilled &&
+            !leastWasPrefilled &&
+            mostShift === 'OFF' &&
+            ['D', 'E', 'N', 'Fn'].includes(leastShift)
+          ) {
+            if (
+              availableShifts[leastShift]?.includes(mostRestedNurse) &&
+              !isBlockedByRedDay(mostRestedNurse, day) &&
+              checkConsecutive(currentSchedule, mostRestedNurse, day) &&
+              isShiftSequenceValid(currentSchedule, mostRestedNurse, day, leastShift)
+            ) {
+              currentSchedule[mostRestedNurse][day] = leastShift;
+              currentSchedule[leastRestedNurse][day] = 'OFF';
+              swapped = true;
+              break;
+            }
+          }
+        }
+        if (!swapped) break;
+      } else {
+        break;
+      }
+    }
+
+    // --- 最終評分 ---
+    let shortage = 0;
+    for (let day = 0; day < daysInMonth; day++) {
+      for (const shift of ['D', 'E', 'N', 'Fn']) {
+        const required = params[shift];
+        const actual = nurses.filter((n) => currentSchedule[n][day] === shift).length;
+        if (actual < required) shortage += required - actual;
+      }
+    }
+
+    // 計算一般正職人員的休假變異數
+    const evalNurses = regularNurses.length > 0 ? regularNurses : nurses;
+    const finalShiftCounts = getShiftCounts(currentSchedule, evalNurses);
+    const offDaysArray = Object.values(finalShiftCounts).map((counts) => counts.off);
+    const averageOffDays =
+      offDaysArray.reduce((sum, val) => sum + val, 0) / (offDaysArray.length || 1);
+    const variance =
+      offDaysArray.reduce((sum, val) => sum + Math.pow(val - averageOffDays, 2), 0) /
+      (offDaysArray.length || 1);
+
+    const totalScore = shortage * 1000 + variance;
+
+    if (totalScore < bestScore) {
+      bestScore = totalScore;
+      bestSchedule = JSON.parse(JSON.stringify(currentSchedule));
+    }
+  }
+
+  // 將元數據加回去
+  bestSchedule.__meta = { year, month };
+  return bestSchedule;
 }
 
 export default autoGenerateSchedule;
-

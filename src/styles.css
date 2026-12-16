@@ -194,7 +194,7 @@ transform: translateX(22px);
 }
 
 /* =========================================================
-3. v8.0 阿長公告區與預假限制設定
+3. 阿長公告區與預假限制設定
 ========================================================= */
 .announcement-panel {
 display: flex;
@@ -357,7 +357,7 @@ border: 1px solid #e2e8f0;
 }
 
 /* =========================================================
-5. v8.0 混合模式人力 Pool 與雲端設定檔
+5. 混合模式人力 Pool、特殊身分 Tag 與雲端設定檔
 ========================================================= */
 .nurse-input-header-row {
 display: flex;
@@ -514,6 +514,16 @@ color: #1e40af;
 font-weight: 600;
 }
 
+.special-tag-pill {
+color: #ffffff;
+font-size: 0.72em;
+font-weight: 700;
+padding: 1px 6px;
+border-radius: 6px;
+line-height: 1.25;
+letter-spacing: 0.3px;
+}
+
 .badge-dots {
 display: inline-flex;
 gap: 3px;
@@ -537,10 +547,10 @@ margin-top: 4px;
 background-color: #ffffff;
 border: 1px solid #cbd5e1;
 border-radius: 8px;
-padding: 8px 10px;
-box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
+padding: 10px 12px;
+box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
 z-index: 500;
-min-width: 195px;
+min-width: 215px;
 }
 
 .floating-menu-title {
@@ -552,8 +562,14 @@ font-weight: 600;
 
 .floating-menu-options {
 display: flex;
-gap: 4px;
+gap: 5px;
 flex-wrap: wrap;
+}
+
+.floating-menu-divider {
+height: 1px;
+background-color: #e2e8f0;
+margin: 8px 0;
 }
 
 .floating-shift-btn {
@@ -564,6 +580,29 @@ border-radius: 6px;
 background-color: #f1f5f9;
 color: #334155;
 border: 1px solid #cbd5e1;
+}
+
+.un-days-input-row {
+margin-top: 8px;
+padding-top: 6px;
+border-top: 1px dashed #cbd5e1;
+font-size: 0.82em;
+color: #334155;
+}
+
+.un-days-input-row label {
+display: flex;
+align-items: center;
+gap: 4px;
+font-weight: 600;
+}
+
+.un-days-input-row input {
+width: 48px;
+padding: 2px 4px;
+margin: 0;
+text-align: center;
+font-weight: bold;
 }
 
 /* 下方四個班別資格容器 */
@@ -642,6 +681,14 @@ padding: 2px 8px;
 font-size: 0.84em;
 }
 
+.chip-mini-tag {
+color: #ffffff;
+font-size: 0.72em;
+font-weight: 700;
+padding: 0 5px;
+border-radius: 6px;
+}
+
 .chip-remove-btn {
 background: none;
 border: none;
@@ -666,7 +713,7 @@ margin-top: 10px;
 }
 
 /* =========================================================
-6. v8.0 排班表格：閱讀工具列、雙向凍結與視覺輔助
+6. 排班表格：閱讀工具列、雙向凍結與視覺輔助
 ========================================================= */
 .schedule-section-wrapper {
 background-color: #ffffff;
@@ -739,6 +786,10 @@ border-radius: 3px;
 border: 1px solid #cbd5e1;
 }
 
+.holiday-sample {
+background-color: #fef3c7;
+}
+
 .prefilled-sample {
 background-color: #dbeafe;
 }
@@ -781,8 +832,8 @@ padding: 3px 2px;
 text-align: center;
 background-color: #ffffff;
 color: #0f172a;
-min-width: 34px;
-height: 28px;
+min-width: 36px;
+height: 30px;
 box-sizing: border-box;
 }
 
@@ -803,15 +854,16 @@ z-index: 20;
 background-color: #f8fafc;
 font-weight: 600;
 height: 28px;
+font-size: 11.5px;
 }
 
 .sticky-col-left {
 position: sticky;
 left: 0;
 z-index: 15;
-width: 105px;
-min-width: 105px;
-max-width: 105px;
+width: 112px;
+min-width: 112px;
+max-width: 112px;
 background-color: #ffffff;
 border-right: 2px solid #94a3b8 !important;
 font-weight: 600;
@@ -822,8 +874,8 @@ position: sticky;
 top: 0;
 left: 0;
 z-index: 35 !important;
-width: 105px;
-min-width: 105px;
+width: 112px;
+min-width: 112px;
 background-color: #e2e8f0 !important;
 border-right: 2px solid #94a3b8 !important;
 }
@@ -833,8 +885,8 @@ position: sticky;
 top: 30px;
 left: 0;
 z-index: 35 !important;
-width: 105px;
-min-width: 105px;
+width: 112px;
+min-width: 112px;
 background-color: #e2e8f0 !important;
 border-right: 2px solid #94a3b8 !important;
 }
@@ -847,13 +899,28 @@ justify-content: center;
 line-height: 1.15;
 }
 
+.nurse-sub-badges {
+display: flex;
+gap: 2px;
+flex-wrap: wrap;
+justify-content: center;
+margin-top: 2px;
+}
+
+.table-special-badge {
+font-size: 9.5px;
+color: #ffffff;
+padding: 0 4px;
+border-radius: 4px;
+font-weight: 700;
+}
+
 .r-limit-badge {
-font-size: 10px;
+font-size: 9.5px;
 background-color: #9333ea;
 color: #ffffff;
-padding: 1px 4px;
+padding: 0 4px;
 border-radius: 4px;
-margin-top: 1px;
 }
 
 .off-day-header,
@@ -878,7 +945,7 @@ text-align: center;
 cursor: pointer;
 }
 
-/* 斑馬紋與週末底色 */
+/* 斑馬紋與週末/國定假日底色 */
 .zebra-even-row td {
 background-color: #f8fafc;
 }
@@ -913,7 +980,6 @@ outline-offset: -2px;
 font-weight: 700;
 }
 
-/* 修正：白天模式表頭與姓名欄高亮改用深藍底白字（覆蓋 row-active 的淺藍底，確保高對比） */
 .crosshair-header-active,
 .crosshair-row-active td.crosshair-header-active {
 background-color: #0284c7 !important;
@@ -1141,7 +1207,8 @@ border-color: #334155;
 
 body.dark-mode .template-box-title,
 body.dark-mode .focus-hide-checkbox,
-body.dark-mode .table-legend {
+body.dark-mode .table-legend,
+body.dark-mode .un-days-input-row {
 color: #cbd5e1;
 }
 
@@ -1155,6 +1222,10 @@ body.dark-mode .floating-shift-menu {
 background-color: #1e293b;
 color: #f8fafc;
 border-color: #475569;
+}
+
+body.dark-mode .floating-menu-divider {
+background-color: #334155;
 }
 
 body.dark-mode .bucket-member-chip,
@@ -1240,7 +1311,6 @@ background-color: #1d4ed8 !important;
 outline-color: #60a5fa;
 }
 
-/* 修正：深色模式下日期/星期表頭與姓名欄的十字準心高亮 */
 body.dark-mode .sticky-row-1 th.crosshair-header-active,
 body.dark-mode .sticky-row-2 th.crosshair-header-active,
 body.dark-mode .crosshair-header-active,
