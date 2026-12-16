@@ -29,9 +29,12 @@ jobs:
         with:
           node-version: '20'
           
-      # 步驟 3: 強制安裝所有依賴套件 (包含 devDependencies)
+      # 步驟 3: 強制安裝所有依賴套件與 Vite 建置工具
       - name: Install dependencies
-        run: npm install --include=dev
+        run: |
+          ls -la
+          npm install --no-audit --no-fund
+          npm install vite@^7.0.6 @vitejs/plugin-react@^4.6.0 --no-save
         
       # 步驟 4: 執行建置，並注入您的 API 金鑰
       - name: Build
@@ -43,7 +46,7 @@ jobs:
           VITE_MESSAGING_SENDER_ID: ${{ secrets.VITE_MESSAGING_SENDER_ID }}
           VITE_APP_ID: ${{ secrets.VITE_APP_ID }}
           VITE_MEASUREMENT_ID: ${{ secrets.VITE_MEASUREMENT_ID }}
-        run: npx vite build
+        run: ./node_modules/.bin/vite build
 
       # 步驟 5: 將建置好的 dist 資料夾打包
       - name: Upload artifact
