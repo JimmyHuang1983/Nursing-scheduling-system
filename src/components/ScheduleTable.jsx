@@ -1,8 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { getNationalHolidayName, isRedDay } from '../utils/taiwanHolidays';
-
-// 下拉選單選項：將 R 和 公 放在最前面方便預班
-const SHIFT_OPTIONS = ['', 'R', '公', 'D', 'E', 'N', 'Fn', 'OFF'];
 
 // 輔助函式：找出連續上班超時的區間
 const getOverlappingRanges = (shifts, maxConsecutive) => {
@@ -36,17 +33,40 @@ function ScheduleTable({
   userPrefills,
   leaveLimits = { maxPersonalR: 3, maxDailyR: 2 },
   nurseTags = {},
+  showFn = false,
+  isAdmin = true,
+  currentUserNurseName = null,
+  isPreScheduleLocked = false,
+  conflictOverrides = {},
+  onCellChange,
 }) {
-  // 十字準心高亮狀態：記錄目前滑鼠懸停的 { nurse, day }
   const [hoveredCell, setHoveredCell] = useState({ nurse: null, day: null });
-  // 個人聚焦模式狀態
   const [focusedNurse, setFocusedNurse] = useState('');
   const [hideOthersInFocus, setHideOthersInFocus] = useState(false);
 
+  // 若為 Member 且有對應姓名，預設自動聚焦在自己
+  useEffect(() => {
+    if (!isAdmin && currentUserNurseName && !focusedNurse) {
+      setFocusedNurse(currentUserNurseName);
+    }
+  }, [isAdmin, currentUserNurseName, focusedNurse]);
+
+  // 依據 showFn 開關動態決定下拉選單選項
+  const shiftOptions = showFn
+    ? ['', 'R', '公', 'D', 'E', 'N', 'Fn', 'OFF']
+    : ['', 'R', '公', 'D', 'E', 'N', 'OFF'];
+
+  // Member 預班時僅允許填寫 空白 / R / 公
+  const memberShiftOptions = ['', 'R', '公'];
+
   const handleChange = (nurse, day, value) => {
-    const updatedSchedule = { ...schedule, [nurse]: [...schedule[nurse]] };
-    updatedSchedule[nurse][day] = value;
-    setSchedule(updatedSchedule);
+    if (onCellChange) {
+      onCellChange(nurse, day, value);
+    } else {
+      const updatedSchedule = { ...schedule, [nurse]: [...schedule[nurse]] };
+      updatedSchedule[nurse][day] = value;
+      setSchedule(updatedSchedule);
+    }
   };
 
   const year = schedule.__meta?.year || new Date().getFullYear();
@@ -55,14 +75,16 @@ function ScheduleTable({
   const normalMaxWorkDays = Math.max(0, daysInMonth - (params.minOff || 0));
 
   const nurseList = Object.keys(schedule).filter((key) => key !== '__meta');
-  const fnNurses = nurseList.filter((nurse) => availableShifts['Fn']?.includes(nurse));
+  const fnNurses = showFn
+    ? nurseList.filter((nurse) => availableShifts['Fn']?.includes(nurse))
+    : [];
   const dNurses = nurseList.filter(
     (nurse) => availableShifts['D']?.includes(nurse) && !fnNurses.includes(nurse)
   );
   const eNurses = nurseList.filter((nurse) => availableShifts['E']?.includes(nurse));
   const nNurses = nurseList.filter((nurse) => availableShifts['N']?.includes(nurse));
 
-  // 計算每天「全院預假 (R)」總人數，用於單日預假上限防呆
+  // 計算每天「全院預假 (R)」總人數
   const dailyRCounts = Array.from({ length: daysInMonth }, (_, day) => {
     return nurseList.reduce((count, nurse) => {
       return schedule[nurse]?.[day] === 'R' ? count + 1 : count;
@@ -73,7 +95,7 @@ function ScheduleTable({
   const weekDays = ['日', '一', '二', '三', '四', '五', '六'];
   const dayMetaList = Array.from({ length: daysInMonth }, (_, i) => {
     const date = new Date(year, month, i + 1);
-    const dayOfWeek = date.getDay(); // 0=日, 6=六
+    const dayOfWeek = date.getDay();
     const holidayName = getNationalHolidayName(year, month, i);
     const redDay = isRedDay(year, month, i);
     return {
@@ -84,7 +106,6 @@ function ScheduleTable({
     };
   });
 
-  // 取得特殊身分 Tag 顯示資訊
   const getTagInfo = (nurse) => {
     const tag = nurseTags[nurse];
     if (!tag || !tag.type) return null;
@@ -120,6 +141,13 @@ function ScheduleTable({
     return null;
   };
 
+  // 判斷某一列是否允許目前登入者編輯
+  const canEditRow = (nurse) => {
+    if (isAdmin) return true;
+    if (isPreScheduleLocked) return false;
+    return currentUserNurseName === nurse;
+  };
+
   const renderNurseRows = (nursesToRender) => {
     if (!nursesToRender || nursesToRender.length === 0) return null;
 
@@ -138,13 +166,14 @@ function ScheduleTable({
       const isPersonalROver = personalRCount > (leaveLimits.maxPersonalR ?? 99);
 
       const tagInfo = getTagInfo(nurse);
-      // 特殊身分（半職 / UN）不適用一般人的 minOff 休假不足警告，改檢查是否超過上班天數上限
       const isWorkCapExceeded = tagInfo && workDays > tagInfo.maxWorkDays;
-      const isOffDayShortage = !tagInfo?.maxWorkDays || tagInfo.maxWorkDays === Infinity
-        ? offDays < params.minOff
-        : isWorkCapExceeded;
+      const isOffDayShortage =
+        !tagInfo?.maxWorkDays || tagInfo.maxWorkDays === Infinity
+          ? offDays < params.minOff
+          : isWorkCapExceeded;
 
       const consecutiveRanges = getOverlappingRanges(shifts, params.maxConsecutive);
+      const rowEditable = canEditRow(nurse);
 
       const isRowHovered = hoveredCell.nurse === nurse;
       const isFocusedTarget = focusedNurse === nurse;
@@ -156,7 +185,7 @@ function ScheduleTable({
           key={nurse}
           className={`${zebraClass} ${isRowHovered ? 'crosshair-row-active' : ''} ${
             isFocusedTarget ? 'focused-nurse-row' : ''
-          } ${isDimmed ? 'dimmed-nurse-row' : ''}`}
+          } ${isDimmed ? 'dimmed-nurse-row' : ''} ${!rowEditable ? 'readonly-row' : ''}`}
         >
           <td
             className={`nurse-name-cell sticky-col-left ${
@@ -164,10 +193,17 @@ function ScheduleTable({
             }`}
             title={`${nurse}｜上班 ${workDays} 天 / 休假 ${offDays} 天 / 預假(R) ${personalRCount} 天${
               tagInfo ? `｜${tagInfo.title}` : ''
-            }`}
+            }${!rowEditable ? ' (唯讀)' : ''}`}
           >
             <div className="nurse-name-wrapper">
-              <span>{nurse}</span>
+              <span>
+                {nurse}
+                {!isAdmin && currentUserNurseName === nurse && (
+                  <span className="self-badge" title="這是您的專屬列">
+                    我
+                  </span>
+                )}
+              </span>
               <div className="nurse-sub-badges">
                 {tagInfo && (
                   <span
@@ -193,7 +229,6 @@ function ScheduleTable({
             const isWorkShift = ['D', 'E', 'N', 'Fn'].includes(s);
             const isOver = consecutiveRanges.some((range) => i >= range.start && i <= range.end);
 
-            // 檢查班別銜接是否合法 (N不能接D/E/Fn, E不能接D, Fn不能接D)
             const prevShift = i > 0 ? shifts[i - 1] : null;
             const isInvalidSequence =
               (prevShift === 'N' && (s === 'D' || s === 'E' || s === 'Fn')) ||
@@ -201,14 +236,12 @@ function ScheduleTable({
               (prevShift === 'Fn' && s === 'D');
 
             const isPrefilled = userPrefills[nurse]?.[i] && userPrefills[nurse]?.[i] !== '';
+            const isConflictOverride = Boolean(conflictOverrides?.[nurse]?.[i]);
             const dayMeta = dayMetaList[i];
             const isColHovered = hoveredCell.day === i;
             const isExactTarget = isRowHovered && isColHovered;
 
-            // 檢查 ND 或 UN 是否在「紅字日」誤排上班
             const isRedDayViolation = tagInfo?.noRedDayWork && dayMeta?.isRedDay && isWorkShift;
-
-            // 檢查此格 'R' 是否違反「個人預假上限」或「單日全院預假上限」
             const isDailyROver = s === 'R' && dailyRCounts[i] > (leaveLimits.maxDailyR ?? 99);
             const isCellROver = s === 'R' && (isPersonalROver || isDailyROver);
 
@@ -220,15 +253,23 @@ function ScheduleTable({
             if (isInvalidSequence) cellClassName += ' invalid-sequence-cell';
             if (isPrefilled) cellClassName += ' prefilled-cell';
             if (isCellROver) cellClassName += ' r-over-limit-cell';
+            if (isConflictOverride) cellClassName += ' conflict-override-cell';
 
             let cellTooltip = undefined;
-            if (isRedDayViolation) {
+            if (isConflictOverride) {
+              cellTooltip = `📌 衝突調整標記：原為 Member 預假 (R)，已由管理員手動調整為 ${s} 班（AI 產生/優化班表時會鎖定保護，不會覆蓋）`;
+            } else if (isRedDayViolation) {
               cellTooltip = `⚠️ 違規提醒：${nurse} 具有 [${tagInfo.text}] 屬性（見紅就休），${
                 dayMeta.holidayName ? `當日為「${dayMeta.holidayName}」` : '當日為週末紅字'
               }不應排班！`;
             } else if (isCellROver) {
-              cellTooltip = `⚠️ 預假(R)超標警告！個人已休 ${personalRCount}/${leaveLimits.maxPersonalR} 天，當日全院預假 ${dailyRCounts[i]}/${leaveLimits.maxDailyR} 人`;
+              cellTooltip = `⚠️ 預假(R)超標警告！個人已休 ${personalRCount}/${leaveLimits.maxPersonalR} 天，當日預假 ${dailyRCounts[i]}/${leaveLimits.maxDailyR} 人`;
             }
+
+            // 決定此格的選項：Admin 可選所有班別；Member 僅能預排 R / 公（若原本是排好的班別則顯示目前值並鎖定）
+            const isCellEditable =
+              rowEditable && (isAdmin || ['', 'R', '公'].includes(s || ''));
+            const optionsToUse = isAdmin ? shiftOptions : memberShiftOptions;
 
             return (
               <td
@@ -238,13 +279,21 @@ function ScheduleTable({
                 onMouseLeave={() => setHoveredCell({ nurse: null, day: null })}
                 title={cellTooltip}
               >
-                <select value={s || ''} onChange={(e) => handleChange(nurse, i, e.target.value)}>
-                  {SHIFT_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
+                {isConflictOverride && <span className="conflict-corner-mark" title="原預假 R"></span>}
+                {isCellEditable ? (
+                  <select
+                    value={s || ''}
+                    onChange={(e) => handleChange(nurse, i, e.target.value)}
+                  >
+                    {optionsToUse.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="readonly-cell-text">{s || ''}</span>
+                )}
               </td>
             );
           })}
@@ -294,11 +343,10 @@ function ScheduleTable({
     );
   };
 
-  // 渲染「每日預假(R)總人數」統計列
   const renderDailyRRow = () => {
     return (
       <tr className="sum-row r-summary-row">
-        <td className="sticky-col-left" title={`單日全院預假上限：${leaveLimits.maxDailyR} 人`}>
+        <td className="sticky-col-left" title={`單日預假上限：${leaveLimits.maxDailyR} 人`}>
           預假(R)人數
         </td>
         {dailyRCounts.map((rCount, i) => {
@@ -339,6 +387,7 @@ function ScheduleTable({
             {nurseList.map((name) => (
               <option key={name} value={name}>
                 {name}
+                {!isAdmin && currentUserNurseName === name ? ' (我)' : ''}
               </option>
             ))}
           </select>
@@ -370,16 +419,16 @@ function ScheduleTable({
         {/* 圖例說明 */}
         <div className="table-legend">
           <span className="legend-item">
-            <i className="legend-box holiday-sample"></i>週末/國定假日(2025-2027)
+            <i className="legend-box holiday-sample"></i>週末/國定假日
           </span>
           <span className="legend-item">
             <i className="legend-box prefilled-sample"></i>預填班別
           </span>
           <span className="legend-item">
-            <i className="legend-box shortage-sample"></i>人力/休假不足、連上超時或紅字違規
+            <i className="legend-box conflict-sample"></i>原預假(R)已調整
           </span>
           <span className="legend-item">
-            <i className="legend-box sequence-sample"></i>班別銜接違規
+            <i className="legend-box shortage-sample"></i>人力/休假不足或違規
           </span>
           <span className="legend-item">
             <i className="legend-box r-over-sample"></i>預假(R)超標
@@ -425,9 +474,9 @@ function ScheduleTable({
 
           <tbody>
             {renderNurseRows(dNurses)}
-            {renderNurseRows(fnNurses)}
+            {showFn && renderNurseRows(fnNurses)}
             {renderTotalRow('D')}
-            {renderTotalRow('Fn')}
+            {showFn && renderTotalRow('Fn')}
           </tbody>
 
           <tbody>

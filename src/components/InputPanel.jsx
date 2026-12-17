@@ -8,7 +8,7 @@ const SHIFT_CONFIG = [
   { key: 'N', label: 'N 班 (大夜)', color: '#dc2626', bg: '#fee2e2' },
 ];
 
-// v8.1 新增：特殊排班身分 Tag 設定
+// 特殊排班身分 Tag 設定
 const SPECIAL_TAG_CONFIG = [
   {
     key: 'ND',
@@ -42,20 +42,24 @@ function InputPanel({
   onSaveTemplate,
   onLoadTemplate,
   templateStatus,
+  showFn = false,
+  isAdmin = true,
 }) {
-  // 目前選中要「批次指派」的目標班別 (例如 'D', 'E', 'N', 'Fn' 或 null)
   const [activeTargetShift, setActiveTargetShift] = useState(null);
-  // 目前開啟懸浮/點擊微選單的護理師姓名
   const [hoveredNurse, setHoveredNurse] = useState(null);
 
-  // 將逗號分隔的字串拆解為乾淨的人名陣列
+  // 依據 showFn 開關過濾要顯示的班別清單
+  const visibleShifts = showFn
+    ? SHIFT_CONFIG
+    : SHIFT_CONFIG.filter((s) => s.key !== 'Fn');
+
   const allNames = (nurseNames || '')
     .split(',')
     .map((n) => n.trim())
     .filter(Boolean);
 
-  // 切換某位護理師的某個班別資格
   const toggleNurseShift = (shiftKey, name) => {
+    if (!isAdmin) return;
     const currentList = new Set(availableShifts[shiftKey] || []);
     if (currentList.has(name)) {
       currentList.delete(name);
@@ -68,8 +72,8 @@ function InputPanel({
     }));
   };
 
-  // 從特定班別中移除護理師
   const removeNurseFromShift = (shiftKey, name) => {
+    if (!isAdmin) return;
     const currentList = (availableShifts[shiftKey] || []).filter((n) => n !== name);
     setAvailableShifts((prev) => ({
       ...prev,
@@ -77,18 +81,15 @@ function InputPanel({
     }));
   };
 
-  // v8.1：切換某位護理師的特殊排班身分 Tag (ND / HALF / UN)
   const toggleSpecialTag = (name, tagType) => {
-    if (!setNurseTags) return;
+    if (!isAdmin || !setNurseTags) return;
     setNurseTags((prev) => {
       const current = prev[name];
-      // 若再次點擊已選中的同一個 Tag，則取消該特殊身分
       if (current && current.type === tagType) {
         const next = { ...prev };
         delete next[name];
         return next;
       }
-      // 否則設定為新的 Tag（若為 UN，預設上限 10 天）
       return {
         ...prev,
         [name]:
@@ -99,9 +100,8 @@ function InputPanel({
     });
   };
 
-  // v8.1：更新 UN 護理師的最多上班天數
   const handleUnDaysChange = (name, daysValue) => {
-    if (!setNurseTags) return;
+    if (!isAdmin || !setNurseTags) return;
     const parsed = Math.max(0, Math.min(31, parseInt(daysValue, 10) || 0));
     setNurseTags((prev) => ({
       ...prev,
@@ -109,8 +109,8 @@ function InputPanel({
     }));
   };
 
-  // 點擊上方人力池的護理師標籤
   const handlePoolBadgeClick = (name) => {
+    if (!isAdmin) return;
     if (activeTargetShift) {
       toggleNurseShift(activeTargetShift, name);
     } else {
@@ -118,12 +118,10 @@ function InputPanel({
     }
   };
 
-  // 取得某位護理師目前具備的所有班別陣列
   const getNurseAssignedShifts = (name) => {
-    return SHIFT_CONFIG.filter((s) => availableShifts[s.key]?.includes(name));
+    return visibleShifts.filter((s) => availableShifts[s.key]?.includes(name));
   };
 
-  // 取得特殊 Tag 顯示標籤
   const getTagBadgeDisplay = (tagObj) => {
     if (!tagObj || !tagObj.type) return null;
     if (tagObj.type === 'ND') return { text: 'ND', color: '#d97706', title: '見紅就休' };
@@ -138,8 +136,8 @@ function InputPanel({
     return null;
   };
 
-  // 載入 DEMO 範例資料
   const handleDemo = () => {
+    if (!isAdmin) return;
     const demoNames =
       '艾美麗,陳心怡,林佳蓉,黃詩涵,吳靜宜,許雅婷,王文君,蔡佩玲,曾惠敏,李宗翰,張建宏,劉俊傑,高明志,方文山,周杰倫,王力宏,林俊傑,陳奕迅,張學友,劉德華,郭富城,黎明';
     setNurseNames(demoNames);
@@ -157,9 +155,22 @@ function InputPanel({
       });
     }
     if (setParams) {
-      setParams((prev) => ({ ...prev, D: 6, E: 4, N: 4, Fn: 1, minOff: 8, maxConsecutive: 5 }));
+      setParams((prev) => ({
+        ...prev,
+        D: 6,
+        E: 4,
+        N: 4,
+        Fn: showFn ? 1 : 0,
+        minOff: 8,
+        maxConsecutive: 5,
+      }));
     }
   };
+
+  // Member 唯讀檢視模式：精簡顯示
+  if (!isAdmin) {
+    return null;
+  }
 
   return (
     <div className="input-panel v8-input-panel">
@@ -244,7 +255,6 @@ function InputPanel({
                   >
                     <span className="badge-name">{name}</span>
 
-                    {/* 特殊排班身分徽章 (ND / 半 / UN) */}
                     {tagDisplay && (
                       <span
                         className="special-tag-pill"
@@ -255,7 +265,6 @@ function InputPanel({
                       </span>
                     )}
 
-                    {/* 可上班別小圓點 */}
                     <span className="badge-dots">
                       {assigned.map((s) => (
                         <span
@@ -270,7 +279,6 @@ function InputPanel({
                     </span>
                   </button>
 
-                  {/* 懸浮/點擊微選單 (非批次模式下顯示) */}
                   {!activeTargetShift && hoveredNurse === name && (
                     <div
                       className="floating-shift-menu"
@@ -278,7 +286,7 @@ function InputPanel({
                     >
                       <div className="floating-menu-title">{name} 可上班別：</div>
                       <div className="floating-menu-options">
-                        {SHIFT_CONFIG.map((s) => {
+                        {visibleShifts.map((s) => {
                           const checked = availableShifts[s.key]?.includes(name);
                           return (
                             <button
@@ -303,7 +311,6 @@ function InputPanel({
                         })}
                       </div>
 
-                      {/* v8.1 新增：特殊排班屬性設定區 */}
                       <div className="floating-menu-divider"></div>
                       <div className="floating-menu-title">特殊排班身分 (單選)：</div>
                       <div className="floating-menu-options">
@@ -333,7 +340,6 @@ function InputPanel({
                         })}
                       </div>
 
-                      {/* 若選中 UN，顯示可上班天數輸入框 */}
                       {nurseTags[name]?.type === 'UN' && (
                         <div className="un-days-input-row">
                           <label>
@@ -358,9 +364,9 @@ function InputPanel({
         )}
       </div>
 
-      {/* 下方：各班別資格容器 (支援點擊開啟批次指派) */}
+      {/* 下方：各班別資格容器 */}
       <div className="shift-buckets-grid">
-        {SHIFT_CONFIG.map((shift) => {
+        {visibleShifts.map((shift) => {
           const members = availableShifts[shift.key] || [];
           const isSelectedBucket = activeTargetShift === shift.key;
 

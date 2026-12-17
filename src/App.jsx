@@ -1,10 +1,16 @@
-import React, { useState, useEffect } from 'react';
-// 引入 Firebase 相關服務
+import React, { useState, useEffect, useMemo } from 'react';
 import { auth, db } from './firebase';
 import { onAuthStateChanged, signOut, getRedirectResult } from 'firebase/auth';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  collection,
+  getDocs,
+  serverTimestamp,
+} from 'firebase/firestore';
 
-// 引入我們的所有頁面元件
 import InputPanel from './components/InputPanel';
 import ScheduleTable from './components/ScheduleTable';
 import SignIn from './components/SignIn';
@@ -22,11 +28,303 @@ const Modal = ({ title, children, onClose }) => (
   </div>
 );
 
-// 將排班 App 核心功能獨立成一個元件
-function NurseScheduleApp({ user }) {
+// --- 管理員專屬：登入統計與最近 5 筆登入紀錄面板 ---
+const AdminStatsModal = ({ onClose }) => {
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [totalAccounts, setTotalAccounts] = useState(0);
+  const [recentLogins, setRecentLogins] = useState([]);
+  const [statsError, setStatsError] = useState('');
+
+  useEffect(() => {
+    const fetchUserStats = async () => {
+      setLoadingStats(true);
+      setStatsError('');
+      try {
+        const usersSnap = await getDocs(collection(db, 'users'));
+        const allUsers = [];
+        usersSnap.forEach((docSnap) => {
+          const data = docSnap.data();
+          const activeTimestamp = data.lastLoginAt || data.trialStartedAt || null;
+          const timeMillis = activeTimestamp?.toMillis ? activeTimestamp.toMillis() : 0;
+          allUsers.push({
+            uid: docSnap.id,
+            email: data.email || '(無 Email)',
+            displayName: data.displayName || '',
+            role: data.role || 'user',
+            timeMillis,
+            formattedTime: timeMillis
+              ? new Date(timeMillis).toLocaleString('zh-TW', {
+                  year: 'numeric',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })
+              : '尚無時間紀錄',
+          });
+        });
+
+        setTotalAccounts(allUsers.length);
+        allUsers.sort((a, b) => b.timeMillis - a.timeMillis);
+        setRecentLogins(allUsers.slice(0, 5));
+      } catch (err) {
+        console.error('讀取使用者統計失敗:', err);
+        setStatsError(
+          '無法讀取使用者清單（請確認 Firestore 安全性規則允許 admin 讀取 users 集合）。'
+        );
+      } finally {
+        setLoadingStats(false);
+      }
+    };
+
+    fetchUserStats();
+  }, []);
+
+  return (
+    <Modal title="📊 管理員後台：帳號登入統計" onClose={onClose}>
+      {loadingStats ? (
+        <div style={{ textAlign: 'center', padding: '20px' }}>正在載入雲端統計資料...</div>
+      ) : statsError ? (
+        <div
+          style={{
+            color: '#dc2626',
+            padding: '12px',
+            backgroundColor: '#fef2f2',
+            borderRadius: '6px',
+          }}
+        >
+          {statsError}
+        </div>
+      ) : (
+        <div className="admin-stats-container">
+          <div className="admin-kpi-card">
+            <span className="admin-kpi-label">累積登入過的不重複帳號總數</span>
+            <span className="admin-kpi-value">{totalAccounts} 位</span>
+          </div>
+
+          <h3 style={{ marginTop: '20px', marginBottom: '10px', fontSize: '1.05em' }}>
+            🕒 最近 5 筆登入紀錄
+          </h3>
+
+          {recentLogins.length === 0 ? (
+            <p style={{ color: '#64748b' }}>目前尚無登入紀錄。</p>
+          ) : (
+            <div className="admin-table-wrapper">
+              <table className="admin-logins-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>使用者帳號 / 名稱</th>
+                    <th>身分</th>
+                    <th>最近登入時間</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentLogins.map((u, idx) => (
+                    <tr key={u.uid}>
+                      <td>{idx + 1}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{u.email}</div>
+                        {u.displayName && (
+                          <div style={{ fontSize: '0.82em', color: '#64748b' }}>
+                            {u.displayName}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={`role-badge ${
+                            u.role === 'admin' ? 'role-admin' : 'role-user'
+                          }`}
+                        >
+                          {u.role === 'admin' ? '管理員' : '一般/試用'}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: '0.88em', whiteSpace: 'nowrap' }}>
+                        {u.formattedTime}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+};
+
+// --- 人員與帳號對應表 (Mapping Table) Modal ---
+const MappingTableModal = ({
+  mappingList,
+  isAdmin,
+  currentUserEmail,
+  onSaveMapping,
+  onClose,
+}) => {
+  const [localList, setLocalList] = useState(mappingList || []);
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [bulkText, setBulkText] = useState('');
+  const [saveMsg, setSaveMsg] = useState('');
+
+  const handleAddRow = () => {
+    const trimmedName = newName.trim();
+    const trimmedEmail = newEmail.trim().toLowerCase();
+    if (!trimmedName || !trimmedEmail) return;
+    setLocalList((prev) => [
+      ...prev.filter((item) => item.name !== trimmedName && item.email.toLowerCase() !== trimmedEmail),
+      { name: trimmedName, email: trimmedEmail },
+    ]);
+    setNewName('');
+    setNewEmail('');
+  };
+
+  const handleRemoveRow = (index) => {
+    setLocalList((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleBulkImport = () => {
+    if (!bulkText.trim()) return;
+    const lines = bulkText.split(/\r?\n/);
+    const imported = [];
+    lines.forEach((line) => {
+      const parts = line.split(/[,\t]/).map((s) => s.trim());
+      if (parts.length >= 2 && parts[0] && parts[1]) {
+        imported.push({ name: parts[0], email: parts[1].toLowerCase() });
+      }
+    });
+    if (imported.length > 0) {
+      const mapByEmail = new Map();
+      localList.forEach((item) => mapByEmail.set(item.email.toLowerCase(), item));
+      imported.forEach((item) => mapByEmail.set(item.email.toLowerCase(), item));
+      setLocalList(Array.from(mapByEmail.values()));
+      setBulkText('');
+      setSaveMsg(`✅ 已匯入 ${imported.length} 筆資料（請記得按下方儲存）`);
+    }
+  };
+
+  const handleSaveAll = async () => {
+    setSaveMsg('儲存中...');
+    const ok = await onSaveMapping(localList);
+    if (ok) {
+      setSaveMsg('✅ 已成功更新並儲存至雲端！');
+      setTimeout(() => setSaveMsg(''), 3000);
+    } else {
+      setSaveMsg('❌ 儲存失敗，請確認網路或 Firestore 權限');
+    }
+  };
+
+  return (
+    <Modal title="👥 人員與帳號對應表 (Mapping Table)" onClose={onClose}>
+      <p style={{ fontSize: '0.9em', color: '#64748b', marginTop: '-6px' }}>
+        {isAdmin
+          ? '管理員可在此維護「護理師姓名 ↔ Google Email」對應關係。Member 登入時系統會自動辨識並僅允許修改自己的列。'
+          : '以下為目前系統記錄的帳號對應關係，請確認您的登入帳號是否正確對應到您的姓名。'}
+      </p>
+
+      {saveMsg && <div className="template-status-msg" style={{ marginBottom: '10px' }}>{saveMsg}</div>}
+
+      <div className="admin-table-wrapper" style={{ maxHeight: '280px', overflowY: 'auto' }}>
+        <table className="admin-logins-table">
+          <thead>
+            <tr>
+              <th>護理師姓名</th>
+              <th>Google 帳號 (Email)</th>
+              {isAdmin && <th style={{ width: '64px' }}>操作</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {localList.length === 0 ? (
+              <tr>
+                <td colSpan={isAdmin ? 3 : 2} style={{ textAlign: 'center', color: '#94a3b8' }}>
+                  尚無對應資料
+                </td>
+              </tr>
+            ) : (
+              localList.map((item, idx) => {
+                const isSelf =
+                  currentUserEmail &&
+                  item.email.toLowerCase() === currentUserEmail.toLowerCase();
+                return (
+                  <tr key={`${item.name}-${item.email}`} className={isSelf ? 'self-mapping-row' : ''}>
+                    <td>
+                      <strong>{item.name}</strong>
+                      {isSelf && <span className="self-badge">我</span>}
+                    </td>
+                    <td>{item.email}</td>
+                    {isAdmin && (
+                      <td>
+                        <button
+                          type="button"
+                          className="btn-mapping-del"
+                          onClick={() => handleRemoveRow(idx)}
+                        >
+                          刪除
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {isAdmin && (
+        <div className="mapping-admin-controls">
+          <div className="mapping-add-row">
+            <input
+              type="text"
+              placeholder="姓名 (例: 艾美麗)"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <input
+              type="email"
+              placeholder="Email (例: mary@gmail.com)"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+            />
+            <button type="button" onClick={handleAddRow}>
+              新增一筆
+            </button>
+          </div>
+
+          <div className="mapping-bulk-box">
+            <label style={{ fontSize: '0.85em', fontWeight: 600 }}>
+              批次貼上匯入（每行一筆，格式：<code>姓名,Email</code> 或從 Excel 複製兩欄貼上）：
+            </label>
+            <textarea
+              rows={3}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={'艾美麗,mary@gmail.com\n陳心怡,cindy@gmail.com'}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px' }}>
+              <button type="button" className="btn-cloud-load" onClick={handleBulkImport}>
+                匯入至上方清單
+              </button>
+              <button type="button" className="btn-cloud-save" onClick={handleSaveAll}>
+                💾 儲存對應表至雲端
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+};
+
+// --- 排班主元件 ---
+function NurseScheduleApp({ user, userProfile }) {
+  const isAdmin = userProfile?.role === 'admin';
+
   const [nurseNames, setNurseNames] = useState('');
   const [availableShifts, setAvailableShifts] = useState({ D: [], E: [], N: [], Fn: [] });
-  // v8.1 新增：護理師特殊排班身分 Tag { [name]: { type: 'ND' | 'HALF' | 'UN', maxWorkDays?: number } }
   const [nurseTags, setNurseTags] = useState({});
 
   const [schedule, setSchedule] = useState({
@@ -36,49 +334,194 @@ function NurseScheduleApp({ user }) {
   const [generated, setGenerated] = useState(false);
   const [mutualSupport, setMutualSupport] = useState(false);
   const [userPrefills, setUserPrefills] = useState({});
+  // v9.0：衝突覆寫紀錄 { [nurse]: { [dayIndex]: 'R' } }
+  const [conflictOverrides, setConflictOverrides] = useState({});
 
   const [params, setParams] = useState({
     D: 6,
     E: 4,
     N: 4,
-    Fn: 1,
+    Fn: 0,
     minOff: 8,
     maxConsecutive: 5,
   });
 
-  // --- v8.0 阿長公告區與預假(R)限制設定 ---
   const [announcement, setAnnouncement] = useState(
     '本月請於 20 號前完成預班，特殊情況請先與護理長溝通。'
   );
   const [leaveLimits, setLeaveLimits] = useState({
-    maxPersonalR: 3, // 每人每月預假(R)上限
-    maxDailyR: 2, // 單日全院預假(R)上限
+    maxPersonalR: 3,
+    maxDailyR: 2,
   });
 
-  // --- 雲端範本儲存狀態提示 ---
-  const [templateStatus, setTemplateStatus] = useState('');
+  // v9.0：漢堡選單全域開關與設定
+  const [showFn, setShowFn] = useState(false);
+  const [preScheduleOpen, setPreScheduleOpen] = useState(true);
+  const [preScheduleDeadline, setPreScheduleDeadline] = useState('');
 
+  // v9.0：人員 × Email 對應表
+  const [mappingList, setMappingList] = useState([]);
+
+  const [templateStatus, setTemplateStatus] = useState('');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [modalContent, setModalContent] = useState(null);
 
+  const currentMonthKey = `${schedule.__meta.year}-${String(
+    schedule.__meta.month + 1
+  ).padStart(2, '0')}`;
+
+  // 根據當前登入者的 Email 找出對應的護理師姓名
+  const currentUserNurseName = useMemo(() => {
+    if (!user?.email) return null;
+    const found = mappingList.find(
+      (item) => item.email.toLowerCase() === user.email.toLowerCase()
+    );
+    return found ? found.name : null;
+  }, [user, mappingList]);
+
+  // 判斷目前「Member 預班功能」是否已被鎖住
+  const isPreScheduleLocked = useMemo(() => {
+    if (isAdmin) return false;
+    if (!preScheduleOpen) return true;
+    if (preScheduleDeadline) {
+      const deadlineTime = new Date(preScheduleDeadline).getTime();
+      if (!isNaN(deadlineTime) && Date.now() > deadlineTime) {
+        return true;
+      }
+    }
+    return false;
+  }, [isAdmin, preScheduleOpen, preScheduleDeadline]);
+
   useEffect(() => {
     if (schedule.__meta) {
       const { year, month } = schedule.__meta;
-      const newDays = new Date(year, month + 1, 0).getDate();
-      setDaysInMonth(newDays);
+      setDaysInMonth(new Date(year, month + 1, 0).getDate());
     }
   }, [schedule]);
 
   useEffect(() => {
-    if (isDarkMode) {
-      document.body.classList.add('dark-mode');
-    } else {
-      document.body.classList.remove('dark-mode');
-    }
+    if (isDarkMode) document.body.classList.add('dark-mode');
+    else document.body.classList.remove('dark-mode');
   }, [isDarkMode]);
 
-  // --- 儲存設定檔至 Firebase Firestore (含 nurseTags) ---
+  // --- 初次進入自動載入雲端共享設定與 Mapping Table ---
+  useEffect(() => {
+    const loadSharedData = async () => {
+      try {
+        const globalSnap = await getDoc(doc(db, 'sharedSettings', 'global'));
+        if (globalSnap.exists()) {
+          const g = globalSnap.data();
+          if (g.announcement !== undefined) setAnnouncement(g.announcement);
+          if (g.leaveLimits) setLeaveLimits(g.leaveLimits);
+          if (g.params) setParams(g.params);
+          if (g.mutualSupport !== undefined) setMutualSupport(g.mutualSupport);
+          if (g.showFn !== undefined) setShowFn(g.showFn);
+          if (g.preScheduleOpen !== undefined) setPreScheduleOpen(g.preScheduleOpen);
+          if (g.preScheduleDeadline !== undefined) setPreScheduleDeadline(g.preScheduleDeadline);
+          if (g.nurseNames !== undefined) setNurseNames(g.nurseNames);
+          if (g.availableShifts) setAvailableShifts(g.availableShifts);
+          if (g.nurseTags) setNurseTags(g.nurseTags);
+        }
+
+        const mappingSnap = await getDoc(doc(db, 'sharedSettings', 'mappingTable'));
+        if (mappingSnap.exists() && Array.isArray(mappingSnap.data().list)) {
+          setMappingList(mappingSnap.data().list);
+        }
+      } catch (err) {
+        console.warn('讀取共享設定失敗:', err);
+      }
+    };
+    loadSharedData();
+  }, []);
+
+  // --- 切換月份時自動從雲端讀取該月的共享預班表 ---
+  useEffect(() => {
+    const loadMonthlySchedule = async () => {
+      try {
+        const schSnap = await getDoc(doc(db, 'monthlySchedules', currentMonthKey));
+        if (schSnap.exists()) {
+          const data = schSnap.data();
+          if (data.schedule) {
+            setSchedule({
+              ...data.schedule,
+              __meta: { year: schedule.__meta.year, month: schedule.__meta.month },
+            });
+            setGenerated(true);
+          }
+          if (data.conflictOverrides) setConflictOverrides(data.conflictOverrides);
+          if (data.userPrefills) setUserPrefills(data.userPrefills);
+        }
+      } catch (err) {
+        console.warn('讀取當月共享班表失敗:', err);
+      }
+    };
+    loadMonthlySchedule();
+  }, [currentMonthKey]);
+
+  // --- 儲存全域設定與目前班表至 Firestore 共享集合 ---
+  const saveGlobalSettings = async (overrides = {}) => {
+    if (!isAdmin) return;
+    try {
+      await setDoc(
+        doc(db, 'sharedSettings', 'global'),
+        {
+          nurseNames,
+          availableShifts,
+          nurseTags,
+          params,
+          announcement,
+          leaveLimits,
+          mutualSupport,
+          showFn,
+          preScheduleOpen,
+          preScheduleDeadline,
+          updatedAt: serverTimestamp(),
+          ...overrides,
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.error('儲存共享設定失敗:', err);
+    }
+  };
+
+  const saveMonthlySchedule = async (nextSchedule, nextOverrides, nextPrefills) => {
+    try {
+      const cleanSchedule = { ...nextSchedule };
+      delete cleanSchedule.__meta;
+      await setDoc(
+        doc(db, 'monthlySchedules', currentMonthKey),
+        {
+          schedule: cleanSchedule,
+          conflictOverrides: nextOverrides ?? conflictOverrides,
+          userPrefills: nextPrefills ?? userPrefills,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.error('儲存當月共享班表失敗:', err);
+    }
+  };
+
+  // --- 處理儲存/載入 Mapping Table ---
+  const handleSaveMappingTable = async (newList) => {
+    if (!isAdmin) return false;
+    try {
+      await setDoc(doc(db, 'sharedSettings', 'mappingTable'), {
+        list: newList,
+        updatedAt: serverTimestamp(),
+      });
+      setMappingList(newList);
+      return true;
+    } catch (err) {
+      console.error('儲存 Mapping Table 失敗:', err);
+      return false;
+    }
+  };
+
+  // --- 儲存設定檔至 Firebase Firestore (個人範本 + 同步共享設定) ---
   const handleSaveTemplate = async () => {
     if (!user) return;
     setTemplateStatus('儲存中...');
@@ -92,9 +535,15 @@ function NurseScheduleApp({ user }) {
         announcement,
         leaveLimits,
         mutualSupport,
+        showFn,
+        preScheduleOpen,
+        preScheduleDeadline,
         updatedAt: serverTimestamp(),
       });
-      setTemplateStatus('✅ 已成功儲存至雲端！');
+      if (isAdmin) {
+        await saveGlobalSettings();
+      }
+      setTemplateStatus('✅ 已成功儲存並同步至雲端！');
       setTimeout(() => setTemplateStatus(''), 3500);
     } catch (error) {
       console.error('儲存雲端設定失敗:', error);
@@ -102,7 +551,6 @@ function NurseScheduleApp({ user }) {
     }
   };
 
-  // --- 從 Firebase Firestore 載入設定檔 (含 nurseTags) ---
   const handleLoadTemplate = async () => {
     if (!user) return;
     setTemplateStatus('載入中...');
@@ -118,6 +566,9 @@ function NurseScheduleApp({ user }) {
         if (data.announcement !== undefined) setAnnouncement(data.announcement);
         if (data.leaveLimits) setLeaveLimits(data.leaveLimits);
         if (data.mutualSupport !== undefined) setMutualSupport(data.mutualSupport);
+        if (data.showFn !== undefined) setShowFn(data.showFn);
+        if (data.preScheduleOpen !== undefined) setPreScheduleOpen(data.preScheduleOpen);
+        if (data.preScheduleDeadline !== undefined) setPreScheduleDeadline(data.preScheduleDeadline);
         setTemplateStatus('✅ 已載入上次儲存的設定！');
       } else {
         setTemplateStatus('ℹ️ 尚無雲端儲存紀錄');
@@ -129,7 +580,36 @@ function NurseScheduleApp({ user }) {
     }
   };
 
-  const handleConfirm = () => {
+  // --- 核心：處理儲存格異動並偵測 Admin 的衝突覆寫 (R -> D/E/N/Fn) ---
+  const handleCellChange = (nurse, day, newValue) => {
+    const oldValue = schedule[nurse]?.[day] || '';
+    const updatedSchedule = { ...schedule, [nurse]: [...schedule[nurse]] };
+    updatedSchedule[nurse][day] = newValue;
+
+    const nextOverrides = JSON.parse(JSON.stringify(conflictOverrides));
+    if (isAdmin) {
+      // 如果原本是 R，而 Admin 改成了上班班別 (D/E/N/Fn) -> 加上衝突覆寫標記
+      if (oldValue === 'R' && ['D', 'E', 'N', 'Fn'].includes(newValue)) {
+        if (!nextOverrides[nurse]) nextOverrides[nurse] = {};
+        nextOverrides[nurse][day] = 'R';
+      }
+      // 如果 Admin 把該格改回 R 或清空 '' -> 解除衝突覆寫標記
+      else if (newValue === 'R' || newValue === '') {
+        if (nextOverrides[nurse]?.[day]) {
+          delete nextOverrides[nurse][day];
+          if (Object.keys(nextOverrides[nurse]).length === 0) {
+            delete nextOverrides[nurse];
+          }
+        }
+      }
+    }
+
+    setSchedule(updatedSchedule);
+    setConflictOverrides(nextOverrides);
+    saveMonthlySchedule(updatedSchedule, nextOverrides, userPrefills);
+  };
+
+  const handleConfirm = async () => {
     const names = (nurseNames || '')
       .split(',')
       .map((name) => name.trim())
@@ -140,20 +620,30 @@ function NurseScheduleApp({ user }) {
     });
     setSchedule(initialSchedule);
     setUserPrefills({});
+    setConflictOverrides({});
     setGenerated(true);
+    if (isAdmin) {
+      await saveGlobalSettings();
+      await saveMonthlySchedule(initialSchedule, {}, {});
+    }
   };
 
-  const handleGenerate = () => {
-    setUserPrefills(JSON.parse(JSON.stringify(schedule)));
+  const handleGenerate = async () => {
+    const nextPrefills = JSON.parse(JSON.stringify(schedule));
+    setUserPrefills(nextPrefills);
     const newSchedule = autoGenerateSchedule(
       schedule,
       availableShifts,
       daysInMonth,
       params,
       mutualSupport,
-      nurseTags
+      nurseTags,
+      { showFn, conflictOverrides }
     );
     setSchedule(newSchedule);
+    if (isAdmin) {
+      await saveMonthlySchedule(newSchedule, conflictOverrides, nextPrefills);
+    }
   };
 
   const handleDateChange = (year, month) => {
@@ -192,7 +682,7 @@ function NurseScheduleApp({ user }) {
     const ws = window.XLSX.utils.aoa_to_sheet(data);
     const wb = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(wb, ws, '班表');
-    window.XLSX.writeFile(wb, '護理班表.xlsx');
+    window.XLSX.writeFile(wb, `護理班表_${currentMonthKey}.xlsx`);
   };
 
   const getShiftCounts = (sch, nurseList) => {
@@ -244,9 +734,15 @@ function NurseScheduleApp({ user }) {
     return max <= params.maxConsecutive;
   };
 
+  // 檢查交換時該格是否受保護（不可動原本的 R 或 conflictOverrides）
+  const isProtectedForSwap = (sch, nurse, day) => {
+    if (sch[nurse]?.[day] === 'R' || sch[nurse]?.[day] === '公') return true;
+    if (conflictOverrides?.[nurse]?.[day]) return true;
+    return false;
+  };
+
   const runOptimizationSwap = (currentSchedule) => {
     const nurseList = Object.keys(currentSchedule).filter((k) => k !== '__meta');
-    // 排除半職與 UN 人員參與夜班交換
     const regularList = nurseList.filter(
       (n) => nurseTags[n]?.type !== 'HALF' && nurseTags[n]?.type !== 'UN'
     );
@@ -269,10 +765,14 @@ function NurseScheduleApp({ user }) {
     for (const donor of donors) {
       if ((currentCounts[donor]?.off || 0) <= (currentCounts[recipient]?.off || 0)) continue;
       for (let day = 0; day < daysInMonth; day++) {
+        if (isProtectedForSwap(currentSchedule, donor, day)) continue;
+        if (isProtectedForSwap(currentSchedule, recipient, day)) continue;
+
         if (currentSchedule[donor]?.[day] === 'OFF') {
           const intermediaries = eNurses.filter(
             (n) =>
               n !== donor &&
+              !isProtectedForSwap(currentSchedule, n, day) &&
               currentSchedule[n]?.[day] === 'E' &&
               (day + 1 < daysInMonth ? currentSchedule[n]?.[day + 1] === 'OFF' : true)
           );
@@ -300,10 +800,11 @@ function NurseScheduleApp({ user }) {
     return null;
   };
 
-  const handleSingleOptimization = () => {
+  const handleSingleOptimization = async () => {
     const result = runOptimizationSwap(schedule);
     if (result) {
       setSchedule(result.newSchedule);
+      await saveMonthlySchedule(result.newSchedule, conflictOverrides, userPrefills);
       setTemplateStatus(
         `✅ 優化成功：${result.donor}上班，${result.intermediary}支援大夜，${result.recipient}休假。`
       );
@@ -314,7 +815,7 @@ function NurseScheduleApp({ user }) {
     }
   };
 
-  const handleAutoOptimization = () => {
+  const handleAutoOptimization = async () => {
     const nurseList = Object.keys(schedule).filter((k) => k !== '__meta');
     let tempSchedule = JSON.parse(JSON.stringify(schedule));
     let successfulSwaps = 0;
@@ -351,45 +852,58 @@ function NurseScheduleApp({ user }) {
     }
 
     setSchedule(tempSchedule);
+    await saveMonthlySchedule(tempSchedule, conflictOverrides, userPrefills);
     setTemplateStatus(`✅ 一鍵優化完成！總共執行了 ${successfulSwaps} 次班別交換。`);
     setTimeout(() => setTemplateStatus(''), 4000);
   };
 
-  const handleLogout = () => {
-    signOut(auth);
+  const handleTogglePreSchedule = async () => {
+    const nextVal = !preScheduleOpen;
+    setPreScheduleOpen(nextVal);
+    await saveGlobalSettings({ preScheduleOpen: nextVal });
   };
+
+  const handleDeadlineChange = async (val) => {
+    setPreScheduleDeadline(val);
+    await saveGlobalSettings({ preScheduleDeadline: val });
+  };
+
+  const handleToggleShowFn = async () => {
+    const nextVal = !showFn;
+    setShowFn(nextVal);
+    if (isAdmin) {
+      await saveGlobalSettings({ showFn: nextVal });
+    }
+  };
+
+  const handleLogout = () => signOut(auth);
 
   const renderModalContent = () => {
     switch (modalContent) {
+      case 'adminStats':
+        return <AdminStatsModal onClose={() => setModalContent(null)} />;
+      case 'mappingTable':
+        return (
+          <MappingTableModal
+            mappingList={mappingList}
+            isAdmin={isAdmin}
+            currentUserEmail={user.email}
+            onSaveMapping={handleSaveMappingTable}
+            onClose={() => setModalContent(null)}
+          />
+        );
       case 'guide':
         return (
           <Modal title="使用說明" onClose={() => setModalContent(null)}>
             <ul>
               <li>
-                <strong>步驟一：公告與條件設定</strong> - 在畫面頂端設定阿長公告、預假(R)上限，以及每日各班別人力需求與應休天數。
+                <strong>Admin（護理長）</strong>：可編輯公告、預假上限、各班人數需求、管理人員對應表、開關「開放預班」與「顯示 Fn 班」，以及執行 AI 排班與夜班優化。
               </li>
               <li>
-                <strong>步驟二：建立人力 Pool 與特殊身分</strong> - 滑鼠移過或點擊人名標籤，除了可勾選班別外，還可設定特殊排班屬性：
-                <ul>
-                  <li>
-                    <strong>ND（見紅就休）</strong>：週六、週日及 2025～2027 台灣國定假日強制休假。
-                  </li>
-                  <li>
-                    <strong>半（半職人員）</strong>：本月最多僅排「應上班天數的一半」。
-                  </li>
-                  <li>
-                    <strong>UN（非假日＋自訂天數）</strong>：見紅就休，且可自訂本月最多上班天數。
-                  </li>
-                </ul>
+                <strong>Member（單位護理師）</strong>：於預班開放期間內，登入後系統會依據 Mapping Table 自動對應姓名，您僅能填寫<strong>自己那一列</strong>的預假 (<code>R</code> / <code>公</code>)。
               </li>
               <li>
-                <strong>步驟三：雲端儲存設定</strong> - 可隨時點擊「儲存目前設定」，下次登入直接一鍵載入。
-              </li>
-              <li>
-                <strong>步驟四：確認與預班</strong> - 按下「確認人員與班別」，產生空白班表後可手動預排休假（R）或「公」假（超額時系統會自動亮燈提醒）。
-              </li>
-              <li>
-                <strong>步驟五：AI 產生與優化班表</strong> - 點擊「產生班表」後，可使用「一鍵優化夜班」平衡小夜與大夜休假，最後「匯出至Excel」。
+                <strong>衝突調整標記</strong>：當 Admin 將 Member 的預假 <code>R</code> 手動改為 <code>D / E / N</code> 時，該格會出現橘色角標，且 AI 產生班表與夜班優化時會自動鎖定保護，絕不覆蓋。
               </li>
             </ul>
           </Modal>
@@ -400,30 +914,26 @@ function NurseScheduleApp({ user }) {
             <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace', fontSize: '14px' }}>
               {`AI 護理排班系統 - 版本歷史紀錄
 
-### v8.1 (當前版本)
-- 新增人力 Pool 特殊排班屬性 Tag：「ND (見紅就休)」、「半 (半職)」、「UN (見紅休＋自訂上班天數)」
-- 內建 2025～2027 年台灣國定假日資料庫（元旦、春節、228、清明、勞動節、端午、中秋、國慶等）
-- 表格表頭自動標示國定假日與週末紅字，並新增紅字違規與上班天數超標防呆警示
-- 雲端儲存/載入與 Excel 匯出完整支援特殊排班屬性
+### v9.0 (當前版本)
+- 新增 Admin / Member 完整權限控管（公告、預假上限、人力需求僅 Admin 可編輯）
+- 新增漢堡選單「開放預班」開關與截止日期設定（到期自動鎖定 Member 預班）
+- 新增漢堡選單「顯示 Fn 班」開關（預設 OFF 隱藏所有 Fn 班設定與顯示）
+- 新增 Firestore 共享「人員與帳號對應表 (Mapping Table)」，支援批次匯入與 Member 唯讀核對
+- 新增 Member 手機登入自動鎖定僅可編輯自己的列並自動聚焦
+- 新增 Admin 衝突調整標記（R -> D/E/N），AI 排班與夜班優化時自動鎖定保護
 
-### v8.0
-- 全新「混合模式人力 Pool」，支援人名標籤微選單與連續點名批次指派
-- 新增「阿長排班公告區」與「預假(R)上限防呆機制」
-- 新增 Firebase 雲端儲存與載入設定檔功能
-- 排班表格升級「雙向凍結窗格」、「十字準心高亮」及「個人聚焦模式」
+### v8.2
+- 新增管理員專屬後台儀表板：顯示總登入帳號數與最近 5 筆登入紀錄
 
-### v7.1
-- 新增漢堡設定選單、Fn 班後不能接 D 班規則與星期列
-
-### v7.0 
-- 新增「一鍵優化夜班」與預填班別 Highlight 功能`}
+### v8.1
+- 新增人力 Pool 特殊排班屬性 Tag (ND / 半 / UN) 與 2025-2027 台灣國定假日`}
             </pre>
           </Modal>
         );
       case 'about':
         return (
           <Modal title="關於本系統" onClose={() => setModalContent(null)}>
-            <p>AI 護理排班系統 v8.1</p>
+            <p>AI 護理排班系統 v9.0</p>
             <p>開發者： JimmyHuang1983</p>
           </Modal>
         );
@@ -458,6 +968,75 @@ function NurseScheduleApp({ user }) {
                     </label>
                   </div>
                 </li>
+
+                <li>
+                  <div className="menu-item">
+                    <span>顯示 Fn 班</span>
+                    <label className="toggle-switch">
+                      <input
+                        type="checkbox"
+                        checked={showFn}
+                        onChange={handleToggleShowFn}
+                      />
+                      <span className="slider"></span>
+                    </label>
+                  </div>
+                </li>
+
+                {isAdmin && (
+                  <li className="menu-preschedule-box">
+                    <div className="menu-item">
+                      <span style={{ fontWeight: 600 }}>開放預班</span>
+                      <label className="toggle-switch">
+                        <input
+                          type="checkbox"
+                          checked={preScheduleOpen}
+                          onChange={handleTogglePreSchedule}
+                        />
+                        <span className="slider"></span>
+                      </label>
+                    </div>
+                    {preScheduleOpen && (
+                      <div className="menu-deadline-input">
+                        <label>
+                          截止時間：
+                          <input
+                            type="datetime-local"
+                            value={preScheduleDeadline}
+                            onChange={(e) => handleDeadlineChange(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </li>
+                )}
+
+                <li>
+                  <button
+                    className="menu-item-button"
+                    onClick={() => {
+                      setModalContent('mappingTable');
+                      setIsMenuOpen(false);
+                    }}
+                  >
+                    👥 人員帳號對應表
+                  </button>
+                </li>
+
+                {isAdmin && (
+                  <li>
+                    <button
+                      className="menu-item-button admin-menu-highlight"
+                      onClick={() => {
+                        setModalContent('adminStats');
+                        setIsMenuOpen(false);
+                      }}
+                    >
+                      📊 登入帳號統計 (管理員)
+                    </button>
+                  </li>
+                )}
+
                 <li>
                   <button
                     className="menu-item-button"
@@ -507,16 +1086,51 @@ function NurseScheduleApp({ user }) {
         </div>
         <h1>
           AI 護理排班系統
-          <span className="version-tag">v8.1</span>
+          <span className="version-tag">v9.0</span>
         </h1>
         <div className="user-info">
-          <span>歡迎, {user.displayName || user.email}</span>
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn-admin-quick"
+              onClick={() => setModalContent('adminStats')}
+              title="查看總登入人數與最近 5 筆登入紀錄"
+            >
+              📊 登入統計
+            </button>
+          )}
+          <span>
+            歡迎, {currentUserNurseName || user.displayName || user.email}
+            {isAdmin ? ' (管理員)' : ''}
+          </span>
           <button onClick={handleLogout}>登出</button>
         </div>
       </div>
 
       <div className="main-content">
-        {/* 阿長排班公告與預假限制設定區 */}
+        {/* Member 預班狀態提示橫幅 */}
+        {!isAdmin && (
+          <div className={`member-status-banner ${isPreScheduleLocked ? 'locked' : 'open'}`}>
+            {isPreScheduleLocked ? (
+              <>
+                🔒 <strong>預班已截止或未開放</strong>，如需異動班別請聯繫護理長（Admin）協助處理。
+              </>
+            ) : currentUserNurseName ? (
+              <>
+                ✅ 您目前已登入為 <strong>{currentUserNurseName}</strong>，僅可編輯您自己那一列的預假（R / 公）。
+                {preScheduleDeadline && (
+                  <span> 截止時間：{new Date(preScheduleDeadline).toLocaleString('zh-TW')}</span>
+                )}
+              </>
+            ) : (
+              <>
+                ⚠️ 您的帳號（{user.email}）尚未在「人員帳號對應表」中綁定姓名，目前為唯讀狀態，請聯繫護理長協助設定。
+              </>
+            )}
+          </div>
+        )}
+
+        {/* 護理長排班公告與預假上限設定區 */}
         <div className="announcement-panel">
           <div className="announcement-text-area">
             <label htmlFor="head-nurse-announcement">
@@ -526,12 +1140,14 @@ function NurseScheduleApp({ user }) {
               id="head-nurse-announcement"
               rows={2}
               value={announcement}
+              readOnly={!isAdmin}
+              disabled={!isAdmin}
               onChange={(e) => setAnnouncement(e.target.value)}
               placeholder="請輸入本月排班規則、禁休日期或重要提醒..."
             />
           </div>
           <div className="leave-limits-box">
-            <strong>🛡️ 預假 (R) 防呆上限設定：</strong>
+            <strong>🛡️ 預假 (R) 上限設定：</strong>
             <div className="limit-inputs">
               <label>
                 每人每月預假上限：
@@ -539,6 +1155,7 @@ function NurseScheduleApp({ user }) {
                   type="number"
                   min="0"
                   max="31"
+                  disabled={!isAdmin}
                   value={leaveLimits.maxPersonalR}
                   onChange={(e) =>
                     setLeaveLimits({
@@ -550,11 +1167,12 @@ function NurseScheduleApp({ user }) {
                 天
               </label>
               <label>
-                單日全院預假上限：
+                單日預假上限：
                 <input
                   type="number"
                   min="0"
                   max="50"
+                  disabled={!isAdmin}
                   value={leaveLimits.maxDailyR}
                   onChange={(e) =>
                     setLeaveLimits({
@@ -569,12 +1187,13 @@ function NurseScheduleApp({ user }) {
           </div>
         </div>
 
+        {/* 基本參數區 */}
         <div className="inputs">
           <label>
             月份選擇:
             <input
               type="month"
-              defaultValue={`${schedule.__meta.year}-${String(
+              value={`${schedule.__meta.year}-${String(
                 schedule.__meta.month + 1
               ).padStart(2, '0')}`}
               onChange={(e) =>
@@ -590,33 +1209,42 @@ function NurseScheduleApp({ user }) {
             各班每日人數需求： D:
             <input
               type="number"
+              disabled={!isAdmin}
               value={params.D}
               onChange={(e) => setParams({ ...params, D: parseInt(e.target.value) || 0 })}
             />
             E:
             <input
               type="number"
+              disabled={!isAdmin}
               value={params.E}
               onChange={(e) => setParams({ ...params, E: parseInt(e.target.value) || 0 })}
             />
             N:
             <input
               type="number"
+              disabled={!isAdmin}
               value={params.N}
               onChange={(e) => setParams({ ...params, N: parseInt(e.target.value) || 0 })}
             />
-            Fn:
-            <input
-              type="number"
-              value={params.Fn}
-              onChange={(e) => setParams({ ...params, Fn: parseInt(e.target.value) || 0 })}
-            />
+            {showFn && (
+              <>
+                Fn:
+                <input
+                  type="number"
+                  disabled={!isAdmin}
+                  value={params.Fn}
+                  onChange={(e) => setParams({ ...params, Fn: parseInt(e.target.value) || 0 })}
+                />
+              </>
+            )}
           </label>
           <br />
           <label>
             每人本月應休天數：
             <input
               type="number"
+              disabled={!isAdmin}
               value={params.minOff}
               onChange={(e) => setParams({ ...params, minOff: parseInt(e.target.value) || 0 })}
             />
@@ -625,6 +1253,7 @@ function NurseScheduleApp({ user }) {
             最多連上天數：
             <input
               type="number"
+              disabled={!isAdmin}
               value={params.maxConsecutive}
               onChange={(e) =>
                 setParams({ ...params, maxConsecutive: parseInt(e.target.value) || 0 })
@@ -634,6 +1263,7 @@ function NurseScheduleApp({ user }) {
           <label>
             <input
               type="checkbox"
+              disabled={!isAdmin}
               checked={mutualSupport}
               onChange={(e) => setMutualSupport(e.target.checked)}
             />
@@ -653,9 +1283,11 @@ function NurseScheduleApp({ user }) {
           onSaveTemplate={handleSaveTemplate}
           onLoadTemplate={handleLoadTemplate}
           templateStatus={templateStatus}
+          showFn={showFn}
+          isAdmin={isAdmin}
         />
 
-        {generated && (
+        {generated && isAdmin && (
           <div className="actions-panel">
             <button onClick={handleGenerate}>產生班表</button>
             <button onClick={handleSingleOptimization} className="optimize-button">
@@ -678,6 +1310,12 @@ function NurseScheduleApp({ user }) {
             userPrefills={userPrefills}
             leaveLimits={leaveLimits}
             nurseTags={nurseTags}
+            showFn={showFn}
+            isAdmin={isAdmin}
+            currentUserNurseName={currentUserNurseName}
+            isPreScheduleLocked={isPreScheduleLocked}
+            conflictOverrides={conflictOverrides}
+            onCellChange={handleCellChange}
           />
         )}
       </div>
@@ -708,7 +1346,7 @@ function AuthPage() {
   );
 }
 
-// 試用期結束時顯示的頁面
+// 試用期結束頁面
 const TrialExpiredPage = ({ user }) => (
   <div style={{ textAlign: 'center', marginTop: '50px', padding: '20px' }}>
     <h1>試用期已結束</h1>
@@ -736,6 +1374,14 @@ function App() {
         const userRef = doc(db, 'users', currentUser.uid);
         const docSnap = await getDoc(userRef);
         if (docSnap.exists()) {
+          try {
+            await updateDoc(userRef, {
+              lastLoginAt: serverTimestamp(),
+              displayName: currentUser.displayName || docSnap.data().displayName || '',
+            });
+          } catch (updateErr) {
+            console.warn('更新最近登入時間失敗:', updateErr);
+          }
           setUserProfile(docSnap.data());
         } else {
           setWelcomeMsg(
@@ -743,8 +1389,10 @@ function App() {
           );
           const newProfile = {
             email: currentUser.email,
+            displayName: currentUser.displayName || '',
             role: 'user',
             trialStartedAt: serverTimestamp(),
+            lastLoginAt: serverTimestamp(),
           };
           await setDoc(userRef, newProfile);
           const newDocSnap = await getDoc(userRef);
@@ -767,13 +1415,13 @@ function App() {
   const renderContent = () => {
     if (user && userProfile) {
       if (userProfile.role === 'admin') {
-        return <NurseScheduleApp user={user} />;
+        return <NurseScheduleApp user={user} userProfile={userProfile} />;
       }
       if (userProfile.trialStartedAt?.toDate) {
         const trialStartDate = userProfile.trialStartedAt.toDate();
         const trialEndDate = new Date(trialStartDate.getTime() + 30 * 24 * 60 * 60 * 1000);
         if (new Date() < trialEndDate) {
-          return <NurseScheduleApp user={user} />;
+          return <NurseScheduleApp user={user} userProfile={userProfile} />;
         } else {
           return <TrialExpiredPage user={user} />;
         }

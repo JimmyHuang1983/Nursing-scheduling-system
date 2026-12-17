@@ -6,8 +6,11 @@ function autoGenerateSchedule(
   daysInMonth,
   params,
   mutualSupport,
-  nurseTags = {}
+  nurseTags = {},
+  options = {}
 ) {
+  const { showFn = false, conflictOverrides = {} } = options;
+
   // 從傳入的資料中獲取元數據
   const { year, month } = scheduleData.__meta;
   const userPrefilledSchedule = JSON.parse(JSON.stringify(scheduleData));
@@ -17,10 +20,25 @@ function autoGenerateSchedule(
   const { minOff, maxConsecutive } = params;
   const normalMaxWorkDays = Math.max(0, daysInMonth - minOff);
 
-  // --- v8.1 特殊身分規則輔助函式 ---
+  // 取得實際排班順序（若關閉 Fn 班，則不包含 Fn）
+  const activeShiftsOrder = showFn ? ['Fn', 'N', 'E', 'D'] : ['N', 'E', 'D'];
+  const getRequired = (shift) => {
+    if (shift === 'Fn' && !showFn) return 0;
+    return params[shift] || 0;
+  };
+
+  // --- 判斷該格是否為「鎖定保護格」 ---
+  // 包含：1. 使用者原本已填入的內容 (如 R, 公, D/E/N 等)
+  //       2. 被管理員從 R 手動改為 D/E/N 的 conflictOverrides 格
+  const isCellLocked = (nurse, day) => {
+    if (userPrefilledSchedule[nurse]?.[day] !== '') return true;
+    if (conflictOverrides?.[nurse]?.[day]) return true;
+    return false;
+  };
+
+  // --- 特殊身分規則輔助函式 ---
   const getNurseTag = (nurse) => nurseTags[nurse] || null;
 
-  // 判斷該護理師某天是否因「見紅就休 (ND / UN)」而不可排班
   const isBlockedByRedDay = (nurse, day) => {
     const tag = getNurseTag(nurse);
     if (!tag) return false;
@@ -30,7 +48,6 @@ function autoGenerateSchedule(
     return false;
   };
 
-  // 取得該護理師本月「最多可上班天數上限」
   const getMaxWorkDays = (nurse) => {
     const tag = getNurseTag(nurse);
     if (!tag) return Infinity;
@@ -43,7 +60,6 @@ function autoGenerateSchedule(
     return Infinity;
   };
 
-  // 判斷該護理師是否為特殊身分（不應納入一般人的公平性補休或強制塞班交換）
   const hasSpecialWorkCap = (nurse) => {
     const tag = getNurseTag(nurse);
     return tag && (tag.type === 'HALF' || tag.type === 'UN');
@@ -73,7 +89,6 @@ function autoGenerateSchedule(
     return consecutive < maxConsecutive;
   };
 
-  // 檢查班別銜接是否合法 (包含 Fn -> D 規則)
   const isShiftSequenceValid = (schedule, nurse, day, newShift) => {
     if (['OFF', 'R', '公', ''].includes(newShift)) return true;
     if (day > 0) {
@@ -91,8 +106,8 @@ function autoGenerateSchedule(
     return true;
   };
 
-  // 綜合檢查：某位護理師在某天是否可以接指定班別
   const canAssignShift = (currentSchedule, nurse, day, shift, currentWorkCount) => {
+    if (isCellLocked(nurse, day)) return false;
     if (currentSchedule[nurse][day] !== '') return false;
     if (!availableShifts[shift]?.includes(nurse)) return false;
     if (isBlockedByRedDay(nurse, day)) return false;
@@ -110,20 +125,19 @@ function autoGenerateSchedule(
     const currentSchedule = JSON.parse(JSON.stringify(userPrefilledSchedule));
     const shuffledNurses = [...nurses].sort(() => Math.random() - 0.5);
 
-    // 步驟 0: 先將「ND」與「UN」人員在紅字假日（週六日 + 2025~2027國定假日）的空格直接填上 'OFF'
+    // 步驟 0: 先將「ND」與「UN」人員在紅字假日的空格填上 'OFF'（不動鎖定格）
     shuffledNurses.forEach((nurse) => {
       for (let day = 0; day < daysInMonth; day++) {
-        if (currentSchedule[nurse][day] === '' && isBlockedByRedDay(nurse, day)) {
+        if (!isCellLocked(nurse, day) && currentSchedule[nurse][day] === '' && isBlockedByRedDay(nurse, day)) {
           currentSchedule[nurse][day] = 'OFF';
         }
       }
     });
 
-    // 步驟 1: **人力優先**，填滿每日各班別基礎人力
+    // 步驟 1: 人力優先，填滿每日各班別基礎人力
     for (let day = 0; day < daysInMonth; day++) {
-      const shiftsInOrder = ['Fn', 'N', 'E', 'D'];
-      for (const shift of shiftsInOrder) {
-        const required = params[shift];
+      for (const shift of activeShiftsOrder) {
+        const required = getRequired(shift);
         let assignedCount = nurses.filter((n) => currentSchedule[n][day] === shift).length;
 
         const shiftCounts = getShiftCounts(currentSchedule, shuffledNurses);
@@ -139,7 +153,7 @@ function autoGenerateSchedule(
       }
     }
 
-    // 步驟 2: **公平性調整**，優先把休假補滿
+    // 步驟 2: 公平性調整，優先把休假補滿
     shuffledNurses.forEach((nurse) => {
       const shiftCounts = getShiftCounts(currentSchedule, nurses);
       let currentOffs = shiftCounts[nurse].off;
@@ -149,7 +163,7 @@ function autoGenerateSchedule(
 
       if (currentOffs < targetMinOff) {
         for (let day = 0; day < daysInMonth; day++) {
-          if (currentSchedule[nurse][day] === '' && currentOffs < targetMinOff) {
+          if (!isCellLocked(nurse, day) && currentSchedule[nurse][day] === '' && currentOffs < targetMinOff) {
             currentSchedule[nurse][day] = 'OFF';
             currentOffs++;
           }
@@ -160,24 +174,24 @@ function autoGenerateSchedule(
     // 步驟 3: 將所有剩餘的空格都先填上 'OFF'
     shuffledNurses.forEach((nurse) => {
       for (let day = 0; day < daysInMonth; day++) {
-        if (currentSchedule[nurse][day] === '') {
+        if (!isCellLocked(nurse, day) && currentSchedule[nurse][day] === '') {
           currentSchedule[nurse][day] = 'OFF';
         }
       }
     });
 
-    // 步驟 4: **夜班人力互相支援 (Swap)**
+    // 步驟 4: 夜班人力互相支援 (Swap)
     if (mutualSupport) {
       for (let day = 0; day < daysInMonth; day++) {
         let currentNCount = nurses.filter((n) => currentSchedule[n][day] === 'N').length;
 
-        while (currentNCount < params.N) {
+        while (currentNCount < getRequired('N')) {
           const finalCounts = getShiftCounts(currentSchedule, nurses);
 
           const candidates = shuffledNurses
             .filter(
               (nurse) =>
-                userPrefilledSchedule[nurse][day] === '' &&
+                !isCellLocked(nurse, day) &&
                 currentSchedule[nurse][day] === 'OFF' &&
                 availableShifts['E']?.includes(nurse) &&
                 !isBlockedByRedDay(nurse, day) &&
@@ -200,7 +214,7 @@ function autoGenerateSchedule(
       }
     }
 
-    // 步驟 5: **最終公平性優化 (Swap)** (僅針對一般正職人員平衡休假，不動半職與UN人員)
+    // 步驟 5: 最終公平性優化 (Swap)
     const regularNurses = nurses.filter((n) => !hasSpecialWorkCap(n));
     for (let i = 0; i < 50; i++) {
       if (regularNurses.length < 2) break;
@@ -216,12 +230,9 @@ function autoGenerateSchedule(
           const mostShift = currentSchedule[mostRestedNurse][day];
           const leastShift = currentSchedule[leastRestedNurse][day];
 
-          const mostWasPrefilled = userPrefilledSchedule[mostRestedNurse][day] !== '';
-          const leastWasPrefilled = userPrefilledSchedule[leastRestedNurse][day] !== '';
-
           if (
-            !mostWasPrefilled &&
-            !leastWasPrefilled &&
+            !isCellLocked(mostRestedNurse, day) &&
+            !isCellLocked(leastRestedNurse, day) &&
             mostShift === 'OFF' &&
             ['D', 'E', 'N', 'Fn'].includes(leastShift)
           ) {
@@ -247,14 +258,13 @@ function autoGenerateSchedule(
     // --- 最終評分 ---
     let shortage = 0;
     for (let day = 0; day < daysInMonth; day++) {
-      for (const shift of ['D', 'E', 'N', 'Fn']) {
-        const required = params[shift];
+      for (const shift of activeShiftsOrder) {
+        const required = getRequired(shift);
         const actual = nurses.filter((n) => currentSchedule[n][day] === shift).length;
         if (actual < required) shortage += required - actual;
       }
     }
 
-    // 計算一般正職人員的休假變異數
     const evalNurses = regularNurses.length > 0 ? regularNurses : nurses;
     const finalShiftCounts = getShiftCounts(currentSchedule, evalNurses);
     const offDaysArray = Object.values(finalShiftCounts).map((counts) => counts.off);
@@ -272,7 +282,6 @@ function autoGenerateSchedule(
     }
   }
 
-  // 將元數據加回去
   bestSchedule.__meta = { year, month };
   return bestSchedule;
 }

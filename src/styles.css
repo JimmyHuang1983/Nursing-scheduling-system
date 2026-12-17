@@ -72,6 +72,19 @@ color: white;
 border-color: #64748b;
 }
 
+.user-info .btn-admin-quick {
+background-color: #0f766e;
+border-color: #0f766e;
+color: #ffffff;
+font-size: 0.88em;
+padding: 5px 10px;
+}
+
+.admin-menu-highlight {
+font-weight: 700;
+color: #0f766e !important;
+}
+
 .hamburger-container {
 position: relative;
 }
@@ -90,7 +103,7 @@ margin: 0;
 position: absolute;
 top: 100%;
 left: 0;
-width: 250px;
+width: 268px;
 background-color: #ffffff;
 border: 1px solid #e2e8f0;
 box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
@@ -121,6 +134,26 @@ justify-content: space-between;
 align-items: center;
 width: 100%;
 box-sizing: border-box;
+}
+
+.menu-preschedule-box {
+background-color: #f8fafc;
+border-top: 1px solid #e2e8f0;
+border-bottom: 1px solid #e2e8f0;
+}
+
+.menu-deadline-input {
+padding: 0 20px 12px 20px;
+font-size: 0.82em;
+color: #475569;
+}
+
+.menu-deadline-input input {
+width: 100%;
+box-sizing: border-box;
+margin: 4px 0 0 0;
+padding: 4px 6px;
+font-size: 0.9em;
 }
 
 .menu-item-button,
@@ -193,6 +226,26 @@ input:checked + .slider:before {
 transform: translateX(22px);
 }
 
+/* Member 狀態提示橫幅 */
+.member-status-banner {
+padding: 12px 18px;
+border-radius: 8px;
+margin-bottom: 16px;
+font-size: 0.95em;
+}
+
+.member-status-banner.open {
+background-color: #dcfce7;
+color: #166534;
+border: 1px solid #86efac;
+}
+
+.member-status-banner.locked {
+background-color: #fee2e2;
+color: #991b1b;
+border: 1px solid #fca5a5;
+}
+
 /* =========================================================
 3. 阿長公告區與預假限制設定
 ========================================================= */
@@ -233,6 +286,11 @@ color: #1e293b;
 font-family: inherit;
 font-size: 0.95em;
 resize: vertical;
+}
+
+.announcement-text-area textarea:disabled {
+background-color: rgba(255, 255, 255, 0.6);
+cursor: not-allowed;
 }
 
 .leave-limits-box {
@@ -299,6 +357,12 @@ padding: 7px 10px;
 border-radius: 6px;
 border: 1px solid #cbd5e1;
 font-family: inherit;
+}
+
+input:disabled {
+background-color: #f1f5f9;
+color: #64748b;
+cursor: not-allowed;
 }
 
 button,
@@ -435,7 +499,6 @@ font-weight: 500;
 color: #0369a1;
 }
 
-/* 總人力 Pool 區塊 */
 .nurse-pool-section {
 background-color: #f8fafc;
 border: 1px solid #e2e8f0;
@@ -538,7 +601,6 @@ border-radius: 8px;
 line-height: 1.2;
 }
 
-/* 懸浮微選單 */
 .floating-shift-menu {
 position: absolute;
 top: 100%;
@@ -605,7 +667,6 @@ text-align: center;
 font-weight: bold;
 }
 
-/* 下方四個班別資格容器 */
 .shift-buckets-grid {
 display: grid;
 grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -713,7 +774,7 @@ margin-top: 10px;
 }
 
 /* =========================================================
-6. 排班表格：閱讀工具列、雙向凍結與視覺輔助
+6. 排班表格：閱讀工具列、雙向凍結、衝突標記與視覺輔助
 ========================================================= */
 .schedule-section-wrapper {
 background-color: #ffffff;
@@ -794,19 +855,19 @@ background-color: #fef3c7;
 background-color: #dbeafe;
 }
 
-.shortage-sample {
-background-color: #fecaca;
+.conflict-sample {
+background: linear-gradient(225deg, #f97316 45%, #fff7ed 45%);
+border-color: #ea580c;
 }
 
-.sequence-sample {
-background-color: #fed7aa;
+.shortage-sample {
+background-color: #fecaca;
 }
 
 .r-over-sample {
 background-color: #e9d5ff;
 }
 
-/* 雙向凍結外部捲動視窗 */
 .schedule-scroll-container {
 max-height: 74vh;
 overflow: auto;
@@ -835,9 +896,9 @@ color: #0f172a;
 min-width: 36px;
 height: 30px;
 box-sizing: border-box;
+position: relative;
 }
 
-/* 凍結窗格核心定位 */
 .sticky-row-1 th {
 position: sticky;
 top: 0;
@@ -861,9 +922,9 @@ font-size: 11.5px;
 position: sticky;
 left: 0;
 z-index: 15;
-width: 112px;
-min-width: 112px;
-max-width: 112px;
+width: 116px;
+min-width: 116px;
+max-width: 116px;
 background-color: #ffffff;
 border-right: 2px solid #94a3b8 !important;
 font-weight: 600;
@@ -874,8 +935,8 @@ position: sticky;
 top: 0;
 left: 0;
 z-index: 35 !important;
-width: 112px;
-min-width: 112px;
+width: 116px;
+min-width: 116px;
 background-color: #e2e8f0 !important;
 border-right: 2px solid #94a3b8 !important;
 }
@@ -885,8 +946,8 @@ position: sticky;
 top: 30px;
 left: 0;
 z-index: 35 !important;
-width: 112px;
-min-width: 112px;
+width: 116px;
+min-width: 116px;
 background-color: #e2e8f0 !important;
 border-right: 2px solid #94a3b8 !important;
 }
@@ -897,6 +958,17 @@ flex-direction: column;
 align-items: center;
 justify-content: center;
 line-height: 1.15;
+}
+
+.self-badge {
+display: inline-block;
+margin-left: 4px;
+padding: 0 4px;
+font-size: 0.72em;
+background-color: #0284c7;
+color: #ffffff;
+border-radius: 4px;
+font-weight: 700;
 }
 
 .nurse-sub-badges {
@@ -945,7 +1017,35 @@ text-align: center;
 cursor: pointer;
 }
 
-/* 斑馬紋與週末/國定假日底色 */
+.readonly-cell-text {
+display: inline-block;
+font-weight: 600;
+color: inherit;
+opacity: 0.85;
+}
+
+.readonly-row td {
+cursor: not-allowed;
+}
+
+/* 衝突調整標記 (Admin 把 R 改成 D/E/N) */
+.conflict-override-cell {
+outline: 2px dashed #ea580c;
+outline-offset: -2px;
+}
+
+.conflict-corner-mark {
+position: absolute;
+top: 0;
+right: 0;
+width: 0;
+height: 0;
+border-style: solid;
+border-width: 0 9px 9px 0;
+border-color: transparent #ea580c transparent transparent;
+pointer-events: none;
+}
+
 .zebra-even-row td {
 background-color: #f8fafc;
 }
@@ -963,7 +1063,6 @@ color: #92400e !important;
 background-color: #fffbeb;
 }
 
-/* 十字準心高亮 (Crosshair Hover) */
 .crosshair-row-active td,
 .crosshair-row-active td.sticky-col-left {
 background-color: #e0f2fe !important;
@@ -987,7 +1086,6 @@ color: #ffffff !important;
 font-weight: 700;
 }
 
-/* 個人聚焦模式樣式 */
 .focused-nurse-row td,
 .focused-nurse-row td.sticky-col-left {
 background-color: #fef9c3 !important;
@@ -999,7 +1097,6 @@ opacity: 0.35;
 transition: opacity 0.2s;
 }
 
-/* 總計與間隔列 */
 .sum-row td {
 background-color: #e2e8f0;
 font-weight: 700;
@@ -1021,7 +1118,6 @@ height: 10px;
 background-color: #cbd5e1;
 }
 
-/* 警示儲存格 (最高優先級) */
 .shortage-cell {
 background-color: #fecaca !important;
 color: #b91c1c !important;
@@ -1062,7 +1158,7 @@ outline-offset: -2px;
 }
 
 /* =========================================================
-7. Modal 彈出視窗
+7. Modal 彈出視窗、管理員統計與 Mapping Table 樣式
 ========================================================= */
 .modal-overlay {
 position: fixed;
@@ -1081,9 +1177,9 @@ z-index: 2000;
 background-color: #ffffff;
 padding: 24px 30px;
 border-radius: 12px;
-max-width: 620px;
-width: 90%;
-max-height: 82vh;
+max-width: 660px;
+width: 92%;
+max-height: 85vh;
 overflow-y: auto;
 position: relative;
 box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
@@ -1115,6 +1211,109 @@ padding: 0 6px;
 color: #0f172a;
 }
 
+.admin-kpi-card {
+display: flex;
+justify-content: space-between;
+align-items: center;
+background: linear-gradient(135deg, #f0fdfa 0%, #ccfbf1 100%);
+border: 1px solid #5eead4;
+padding: 16px 20px;
+border-radius: 10px;
+}
+
+.admin-kpi-label {
+font-weight: 600;
+color: #115e59;
+font-size: 1em;
+}
+
+.admin-kpi-value {
+font-size: 1.6em;
+font-weight: 800;
+color: #0f766e;
+}
+
+.admin-table-wrapper {
+overflow-x: auto;
+border: 1px solid #e2e8f0;
+border-radius: 8px;
+}
+
+.admin-logins-table {
+width: 100%;
+border-collapse: collapse;
+font-size: 0.92em;
+}
+
+.admin-logins-table th,
+.admin-logins-table td {
+padding: 10px 12px;
+border-bottom: 1px solid #e2e8f0;
+text-align: left;
+}
+
+.admin-logins-table th {
+background-color: #f8fafc;
+font-weight: 700;
+color: #334155;
+}
+
+.self-mapping-row td {
+background-color: #e0f2fe;
+}
+
+.mapping-admin-controls {
+margin-top: 16px;
+padding-top: 14px;
+border-top: 1px dashed #cbd5e1;
+}
+
+.mapping-add-row {
+display: flex;
+flex-wrap: wrap;
+gap: 8px;
+align-items: center;
+margin-bottom: 12px;
+}
+
+.mapping-add-row input {
+flex: 1;
+min-width: 140px;
+margin: 0;
+}
+
+.mapping-bulk-box textarea {
+width: 100%;
+box-sizing: border-box;
+margin: 6px 0 0 0;
+}
+
+.btn-mapping-del {
+background-color: #ef4444;
+border-color: #ef4444;
+padding: 3px 8px;
+font-size: 0.8em;
+margin: 0;
+}
+
+.role-badge {
+display: inline-block;
+padding: 2px 8px;
+border-radius: 12px;
+font-size: 0.8em;
+font-weight: 600;
+}
+
+.role-admin {
+background-color: #fef3c7;
+color: #92400e;
+}
+
+.role-user {
+background-color: #e0f2fe;
+color: #0369a1;
+}
+
 /* =========================================================
 8. 深色模式完整適配 (Dark Mode)
 ========================================================= */
@@ -1128,7 +1327,8 @@ color: #e2e8f0;
 }
 
 body.dark-mode h1,
-body.dark-mode h2 {
+body.dark-mode h2,
+body.dark-mode h3 {
 color: #f8fafc;
 }
 
@@ -1146,9 +1346,22 @@ background-color: #1e293b;
 border-color: #334155;
 }
 
+body.dark-mode .menu-preschedule-box {
+background-color: #0f172a;
+border-color: #334155;
+}
+
+body.dark-mode .menu-deadline-input {
+color: #cbd5e1;
+}
+
 body.dark-mode .menu-item-button,
 body.dark-mode .menu-item-link {
 color: #e2e8f0;
+}
+
+body.dark-mode .admin-menu-highlight {
+color: #5eead4 !important;
 }
 
 body.dark-mode .side-menu li:hover {
@@ -1359,4 +1572,30 @@ body.dark-mode .r-over-limit-cell select {
 background-color: #581c87 !important;
 color: #f3e8ff !important;
 outline-color: #c084fc;
+}
+
+body.dark-mode .admin-kpi-card {
+background: linear-gradient(135deg, #042f2e 0%, #115e59 100%);
+border-color: #0d9488;
+}
+
+body.dark-mode .admin-kpi-label {
+color: #99f6e4;
+}
+
+body.dark-mode .admin-kpi-value {
+color: #2dd4bf;
+}
+
+body.dark-mode .admin-logins-table th {
+background-color: #0f172a;
+color: #e2e8f0;
+}
+
+body.dark-mode .admin-logins-table td {
+border-bottom-color: #334155;
+}
+
+body.dark-mode .self-mapping-row td {
+background-color: #1e3a8a;
 }
