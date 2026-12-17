@@ -1040,7 +1040,7 @@ function NurseScheduleApp({ user, userProfile }) {
 - 鎖死 handleConfirm 僅限 Admin 操作
 - 修正滑鼠懸停姓名欄「白字配白底」問題，並放大左側姓名與 Tag 字體
 
-### v9.2 (當前版本)
+### v9.2
 - 新增白名單機制：在 Mapping Table (人員帳號對應表) 內的成員永久免 30 天試用期限制
 - 更新未授權/逾期提示訊息，明確告知 Email 不在白名單內並引導聯繫護理長協助
 
@@ -1059,7 +1059,7 @@ function NurseScheduleApp({ user, userProfile }) {
       case 'about':
         return (
           <Modal title="關於本系統" onClose={() => setModalContent(null)}>
-            <p>AI 護理排班系統 v9.2</p>
+            <p>AI 護理排班系統 v9.3</p>
             <p>開發者： JimmyHuang1983</p>
           </Modal>
         );
@@ -1468,6 +1468,21 @@ function NurseScheduleApp({ user, userProfile }) {
           templateStatus={templateStatus}
           showFn={showFn}
           isAdmin={isAdmin}
+        />
+
+        {generated && isAdmin && (
+          <div className="actions-panel">
+            <button onClick={handleGenerate}>產生班表</button>
+            <button onClick={handleSingleOptimization} className="optimize-button">
+              夜班人力支援優化 (單次)
+            </button>
+            <button onClick={handleAutoOptimization} className="auto-optimize-button">
+              一鍵優化夜班
+            </button>
+            <button onClick={handleExportToExcel}>匯出至Excel</button>
+          </div>
+        )}
+
         {generated && !isAdmin && !isPreScheduleLocked && currentUserNurseName && (
           <div className="actions-panel member-save-panel">
             <button
