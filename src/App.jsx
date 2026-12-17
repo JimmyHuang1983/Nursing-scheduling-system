@@ -204,12 +204,14 @@ const MappingTableModal = ({
   onClose,
 }) => {
   const [localList, setLocalList] = useState(mappingList || []);
+  const [newEmpId, setNewEmpId] = useState('');
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [bulkText, setBulkText] = useState('');
   const [saveMsg, setSaveMsg] = useState('');
 
   const handleAddRow = () => {
+    const trimmedEmpId = newEmpId.trim();
     const trimmedName = newName.trim();
     const trimmedEmail = newEmail.trim().toLowerCase();
     if (!trimmedName || !trimmedEmail) return;
@@ -217,8 +219,9 @@ const MappingTableModal = ({
       ...prev.filter(
         (item) => item.name !== trimmedName && item.email.toLowerCase() !== trimmedEmail
       ),
-      { name: trimmedName, email: trimmedEmail },
+      { empId: trimmedEmpId, name: trimmedName, email: trimmedEmail },
     ]);
+    setNewEmpId('');
     setNewName('');
     setNewEmail('');
   };
@@ -236,8 +239,11 @@ const MappingTableModal = ({
     const imported = [];
     lines.forEach((line) => {
       const parts = line.split(/[,\t]/).map((s) => s.trim());
-      if (parts.length >= 2 && parts[0] && parts[1]) {
-        imported.push({ name: parts[0], email: parts[1].toLowerCase() });
+      // 支援 3 欄：員編,姓名,Email  或 2 欄：姓名,Email
+      if (parts.length >= 3 && parts[1] && parts[2]) {
+        imported.push({ empId: parts[0], name: parts[1], email: parts[2].toLowerCase() });
+      } else if (parts.length === 2 && parts[0] && parts[1]) {
+        imported.push({ empId: '', name: parts[0], email: parts[1].toLowerCase() });
       }
     });
     if (imported.length > 0) {
@@ -282,6 +288,7 @@ const MappingTableModal = ({
         <table className="admin-logins-table">
           <thead>
             <tr>
+              <th style={{ width: '90px' }}>員編</th>
               <th>護理師姓名</th>
               <th>Google 帳號 (Email)</th>
               {isAdmin && <th style={{ width: '64px' }}>操作</th>}
@@ -290,7 +297,7 @@ const MappingTableModal = ({
           <tbody>
             {localList.length === 0 ? (
               <tr>
-                <td colSpan={isAdmin ? 3 : 2} style={{ textAlign: 'center', color: '#94a3b8' }}>
+                <td colSpan={isAdmin ? 4 : 3} style={{ textAlign: 'center', color: '#94a3b8' }}>
                   尚無對應資料
                 </td>
               </tr>
@@ -304,6 +311,7 @@ const MappingTableModal = ({
                     key={`${item.name}-${item.email}`}
                     className={isSelf ? 'self-mapping-row' : ''}
                   >
+                    <td>{item.empId || '-'}</td>
                     <td>
                       <strong>{item.name}</strong>
                       {isSelf && <span className="self-badge">我</span>}
@@ -333,9 +341,37 @@ const MappingTableModal = ({
           <div className="mapping-add-row">
             <input
               type="text"
+              placeholder="員編 (例: N001)"
+              value={newEmpId}
+              onChange={(e) => setNewEmpId(e.target.value)}
+              style={{ flex: '0 1 110px' }}
+            />
+            <input
+              type="text"
               placeholder="姓名 (例: 艾美麗)"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
+            />
+            <input
+              type="email"
+              placeholder="Email (例: mary@gmail.com)"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+            />
+            <button type="button" onClick={handleAddRow}>
+              新增一筆
+            </button>
+          </div>
+
+          <div className="mapping-bulk-box">
+            <label style={{ fontSize: '0.85em', fontWeight: 600 }}>
+              批次貼上匯入（每行一筆，格式：<code>員編,姓名,Email</code> 或從 Excel 複製三欄貼上）：
+            </label>
+            <textarea
+              rows={3}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={'N001,艾美麗,mary@gmail.com\nN002,陳心怡,cindy@gmail.com'}
             />
             <input
               type="email"
@@ -773,13 +809,14 @@ function NurseScheduleApp({ user, userProfile }) {
     }
     const nurseList = Object.keys(schedule).filter((key) => key !== '__meta');
     const data = [];
-    const header = ['護理師', '特殊身分'];
+    const header = ['員編', '護理師', '特殊身分'];
     for (let i = 1; i <= daysInMonth; i++) {
       header.push(String(i));
     }
     header.push('休假');
     data.push(header);
     nurseList.forEach((nurse) => {
+      const empId = mappingList.find((m) => m.name === nurse)?.empId || '';
       const offDays = schedule[nurse].filter(
         (s) => s === 'OFF' || s === 'R' || s === '公'
       ).length;
@@ -789,7 +826,7 @@ function NurseScheduleApp({ user, userProfile }) {
       else if (tag?.type === 'HALF') tagLabel = '半';
       else if (tag?.type === 'UN') tagLabel = `UN(${tag.maxWorkDays ?? 10}天)`;
 
-      const row = [nurse, tagLabel, ...schedule[nurse], offDays];
+      const row = [empId, nurse, tagLabel, ...schedule[nurse], offDays];
       data.push(row);
     });
     const ws = window.XLSX.utils.aoa_to_sheet(data);
@@ -981,10 +1018,11 @@ function NurseScheduleApp({ user, userProfile }) {
   };
 
   const handleToggleShowFn = async () => {
-    if (!isRealAdmin) return;
     const nextVal = !showFn;
     setShowFn(nextVal);
-    await saveGlobalSettings({ showFn: nextVal });
+    if (isRealAdmin) {
+      await saveGlobalSettings({ showFn: nextVal });
+    }
   };
 
   const handleLogout = () => {
@@ -1120,7 +1158,6 @@ function NurseScheduleApp({ user, userProfile }) {
                       </label>
                     </div>
                   </li>
-                 {isRealAdmin && (
 
                   <li>
                     <div className="menu-item">
@@ -1132,10 +1169,9 @@ function NurseScheduleApp({ user, userProfile }) {
                           onChange={handleToggleShowFn}
                         />
                         <span className="slider"></span>
-                      </label>	
+                      </label>
                     </div>
                   </li>
-                 )}
 
                   {isRealAdmin && (
                     <li className="menu-preschedule-box">
@@ -1514,6 +1550,7 @@ function NurseScheduleApp({ user, userProfile }) {
             currentUserNurseName={currentUserNurseName}
             isPreScheduleLocked={isPreScheduleLocked}
             conflictOverrides={conflictOverrides}
+            mappingList={mappingList}
             onCellChange={handleCellChange}
           />
         )}

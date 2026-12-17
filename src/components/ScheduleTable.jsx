@@ -38,6 +38,7 @@ function ScheduleTable({
   currentUserNurseName = null,
   isPreScheduleLocked = false,
   conflictOverrides = {},
+  mappingList = [],
   onCellChange,
 }) {
   const [hoveredCell, setHoveredCell] = useState({ nurse: null, day: null });
@@ -74,34 +75,34 @@ function ScheduleTable({
     schedule.__meta?.month !== undefined ? schedule.__meta.month : new Date().getMonth();
   const normalMaxWorkDays = Math.max(0, daysInMonth - (params.minOff || 0));
 
+  // 建立姓名 -> 員編的對照表，以及依員編由小到大排序的函式
+  const getEmpId = (name) => {
+    const found = mappingList.find((m) => m.name === name);
+    return found?.empId ? String(found.empId).trim() : '';
+  };
+
+  const sortByEmpId = (list) => {
+    return [...list].sort((a, b) => {
+      const idA = getEmpId(a);
+      const idB = getEmpId(b);
+      if (idA && idB) {
+        return idA.localeCompare(idB, undefined, { numeric: true, sensitivity: 'base' });
+      }
+      if (idA) return -1;
+      if (idB) return 1;
+      return a.localeCompare(b, 'zh-Hant');
+    });
+  };
+
   const nurseList = Object.keys(schedule).filter((key) => key !== '__meta');
   const fnNurses = showFn
-    ? nurseList.filter((nurse) => availableShifts['Fn']?.includes(nurse))
+    ? sortByEmpId(nurseList.filter((nurse) => availableShifts['Fn']?.includes(nurse)))
     : [];
-  const dNurses = nurseList.filter(
-    (nurse) => availableShifts['D']?.includes(nurse) && !fnNurses.includes(nurse)
+  const dNurses = sortByEmpId(
+    nurseList.filter((nurse) => availableShifts['D']?.includes(nurse) && !fnNurses.includes(nurse))
   );
-  const eNurses = nurseList.filter((nurse) => availableShifts['E']?.includes(nurse));
-  const nNurses = nurseList.filter((nurse) => availableShifts['N']?.includes(nurse));
-
-  // 計算每天「全院預假 (R)」總人數
-  const dailyRCounts = Array.from({ length: daysInMonth }, (_, day) => {
-    return nurseList.reduce((count, nurse) => {
-      return schedule[nurse]?.[day] === 'R' ? count + 1 : count;
-    }, 0);
-  });
-
-  // 計算每天是星期幾、是否為週末或台灣國定假日（紅字）
-  const weekDays = ['日', '一', '二', '三', '四', '五', '六'];
-  const dayMetaList = Array.from({ length: daysInMonth }, (_, i) => {
-    const date = new Date(year, month, i + 1);
-    const dayOfWeek = date.getDay();
-    const holidayName = getNationalHolidayName(year, month, i);
-    const redDay = isRedDay(year, month, i);
-    return {
-      dayNum: i + 1,
-      weekLabel: weekDays[dayOfWeek],
-      holidayName,
+  const eNurses = sortByEmpId(nurseList.filter((nurse) => availableShifts['E']?.includes(nurse)));
+  const nNurses = sortByEmpId(nurseList.filter((nurse) => availableShifts['N']?.includes(nurse)));
       isRedDay: redDay,
     };
   });
@@ -148,7 +149,8 @@ function ScheduleTable({
     return currentUserNurseName === nurse;
   };
 
-  const renderNurseRows = (nursesToRender) => {
+  // expectedShift: 該區塊預期的正常班別 ('D' | 'Fn' | 'E' | 'N')
+  const renderNurseRows = (nursesToRender, expectedShift = null) => {
     if (!nursesToRender || nursesToRender.length === 0) return null;
 
     const filteredNurses =
@@ -187,6 +189,13 @@ function ScheduleTable({
             isFocusedTarget ? 'focused-nurse-row' : ''
           } ${isDimmed ? 'dimmed-nurse-row' : ''} ${!rowEditable ? 'readonly-row' : ''}`}
         >
+          <td
+            className={`emp-id-cell sticky-col-empid ${
+              isRowHovered ? 'crosshair-header-active' : ''
+            }`}
+          >
+            {getEmpId(nurse) || '-'}
+          </td>
           <td
             className={`nurse-name-cell sticky-col-left ${
               isRowHovered ? 'crosshair-header-active' : ''
@@ -227,6 +236,9 @@ function ScheduleTable({
 
           {shifts.map((s, i) => {
             const isWorkShift = ['D', 'E', 'N', 'Fn'].includes(s);
+            const isCrossShift = Boolean(
+              expectedShift && isWorkShift && s !== expectedShift
+            );
             const isOver = consecutiveRanges.some((range) => i >= range.start && i <= range.end);
 
             const prevShift = i > 0 ? shifts[i - 1] : null;
@@ -254,6 +266,7 @@ function ScheduleTable({
             if (isPrefilled) cellClassName += ' prefilled-cell';
             if (isCellROver) cellClassName += ' r-over-limit-cell';
             if (isConflictOverride) cellClassName += ' conflict-override-cell';
+            if (isCrossShift) cellClassName += ' cross-shift-cell';
 
             let cellTooltip = undefined;
             if (isConflictOverride) {
@@ -264,6 +277,8 @@ function ScheduleTable({
               }不應排班！`;
             } else if (isCellROver) {
               cellTooltip = `⚠️ 預假(R)超標警告！個人已休 ${personalRCount}/${leaveLimits.maxPersonalR} 天，當日預假 ${dailyRCounts[i]}/${leaveLimits.maxDailyR} 人`;
+            } else if (isCrossShift) {
+              cellTooltip = `🔀 花班提醒：此區塊為 ${expectedShift} 班，但當日排了 ${s} 班`;
             }
 
             // 決定此格的選項：Admin 可選所有班別；Member 僅能預排 R / 公（若原本是排好的班別則顯示目前值並鎖定）
@@ -322,6 +337,7 @@ function ScheduleTable({
 
     return (
       <tr className="sum-row">
+        <td className="sticky-col-empid"></td>
         <td className="sticky-col-left">{shift} 班總計</td>
         {dailyTotals.map((total, i) => {
           const required = params[shift] || 0;
@@ -346,6 +362,7 @@ function ScheduleTable({
   const renderDailyRRow = () => {
     return (
       <tr className="sum-row r-summary-row">
+        <td className="sticky-col-empid"></td>
         <td className="sticky-col-left" title={`單日預假上限：${leaveLimits.maxDailyR} 人`}>
           預假(R)人數
         </td>
@@ -428,6 +445,9 @@ function ScheduleTable({
             <i className="legend-box conflict-sample"></i>原預假(R)已調整
           </span>
           <span className="legend-item">
+            <i className="legend-box cross-shift-sample"></i>花班
+          </span>
+          <span className="legend-item">
             <i className="legend-box shortage-sample"></i>人力/休假不足或違規
           </span>
           <span className="legend-item">
@@ -441,6 +461,7 @@ function ScheduleTable({
         <table className="schedule-table">
           <thead>
             <tr className="sticky-row-1">
+              <th className="emp-id-header sticky-corner-empid">員編</th>
               <th className="nurse-name-header sticky-corner-top-left">護理師</th>
               {dayMetaList.map((d, idx) => (
                 <th
@@ -456,6 +477,7 @@ function ScheduleTable({
               <th className="off-day-header">休假</th>
             </tr>
             <tr className="weekday-row sticky-row-2">
+              <th className="sticky-corner-empid-2"></th>
               <th className="sticky-corner-top-left-2">星期</th>
               {dayMetaList.map((d, idx) => (
                 <th
@@ -473,20 +495,31 @@ function ScheduleTable({
           </thead>
 
           <tbody>
-            {renderNurseRows(dNurses)}
-            {showFn && renderNurseRows(fnNurses)}
+            {renderNurseRows(dNurses, 'D')}
+            {showFn && renderNurseRows(fnNurses, 'Fn')}
             {renderTotalRow('D')}
             {showFn && renderTotalRow('Fn')}
           </tbody>
 
           <tbody>
             <tr className="spacer-row">
-              <td colSpan={daysInMonth + 2}></td>
+              <td colSpan={daysInMonth + 3}></td>
             </tr>
           </tbody>
 
           <tbody>
-            {renderNurseRows(eNurses)}
+            {renderNurseRows(eNurses, 'E')}
+            {renderTotalRow('E')}
+          </tbody>
+
+          <tbody>
+            <tr className="spacer-row">
+              <td colSpan={daysInMonth + 3}></td>
+            </tr>
+          </tbody>
+
+          <tbody>
+            {renderNurseRows(eNurses, 'E')}
             {renderTotalRow('E')}
           </tbody>
 
@@ -497,7 +530,7 @@ function ScheduleTable({
           </tbody>
 
           <tbody>
-            {renderNurseRows(nNurses)}
+            {renderNurseRows(nNurses, 'N')}
             {renderTotalRow('N')}
             {renderDailyRRow()}
           </tbody>
