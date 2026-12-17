@@ -373,27 +373,6 @@ const MappingTableModal = ({
               onChange={(e) => setBulkText(e.target.value)}
               placeholder={'N001,艾美麗,mary@gmail.com\nN002,陳心怡,cindy@gmail.com'}
             />
-            <input
-              type="email"
-              placeholder="Email (例: mary@gmail.com)"
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-            />
-            <button type="button" onClick={handleAddRow}>
-              新增一筆
-            </button>
-          </div>
-
-          <div className="mapping-bulk-box">
-            <label style={{ fontSize: '0.85em', fontWeight: 600 }}>
-              批次貼上匯入（每行一筆，格式：<code>姓名,Email</code> 或從 Excel 複製兩欄貼上）：
-            </label>
-            <textarea
-              rows={3}
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              placeholder={'艾美麗,mary@gmail.com\n陳心怡,cindy@gmail.com'}
-            />
             <div className="mapping-bulk-actions">
               <button type="button" className="btn-cloud-load" onClick={handleBulkImport}>
                 匯入至上方清單

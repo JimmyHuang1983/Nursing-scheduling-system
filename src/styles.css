@@ -1,3 +1,6 @@
+{
+box-sizing: border-box;
+}
 /* ... existing code ... /
 / --- v9.6 新增：員編欄與雙向凍結對齊 --- */
 .schedule-table td.sticky-col-empid {
