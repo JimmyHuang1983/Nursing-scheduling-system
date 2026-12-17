@@ -267,7 +267,7 @@ const MappingTableModal = ({
     <Modal title="👥 人員與帳號對應表 (Mapping Table)" onClose={onClose}>
       <p style={{ fontSize: '0.9em', color: '#64748b', marginTop: '-6px' }}>
         {isAdmin
-          ? '管理員可在此維護「護理師姓名 ↔ Google Email」對應關係。Member 登入時系統會自動辨識並僅允許修改自己的列。'
+          ? '管理員可在此維護「護理師姓名 ↔ Google Email」對應關係。在此名單內的成員將享永久免試用期限制，且登入時系統僅允許修改自己的列。'
           : '以下為目前系統記錄的帳號對應關係，請確認您的登入帳號是否正確對應到您的姓名。'}
       </p>
 
@@ -374,11 +374,7 @@ const MappingTableModal = ({
 
 // --- 排班主元件 ---
 function NurseScheduleApp({ user, userProfile }) {
-  // 真實帳號身分
   const isRealAdmin = userProfile?.role === 'admin';
-
-  // v9.1：工程模式「模擬 Member 視角」狀態
-  // simulatedNurseName: null(正常Admin視角) | '__UNBOUND__'(未綁定Member) | '護理師姓名'
   const [simulatedNurseName, setSimulatedNurseName] = useState(null);
   const isAdmin = isRealAdmin && simulatedNurseName === null;
 
@@ -426,7 +422,6 @@ function NurseScheduleApp({ user, userProfile }) {
     schedule.__meta.month + 1
   ).padStart(2, '0')}`;
 
-  // 取得目前視角下的所有護理師名單（供模擬切換下拉選單使用）
   const allNurseList = useMemo(() => {
     const fromSchedule = Object.keys(schedule).filter((k) => k !== '__meta');
     const fromInput = (nurseNames || '')
@@ -436,7 +431,6 @@ function NurseScheduleApp({ user, userProfile }) {
     return Array.from(new Set([...fromSchedule, ...fromInput]));
   }, [schedule, nurseNames]);
 
-  // 根據當前登入者（或管理員模擬狀態）找出對應的護理師姓名
   const currentUserNurseName = useMemo(() => {
     if (isRealAdmin && simulatedNurseName !== null) {
       return simulatedNurseName === '__UNBOUND__' ? null : simulatedNurseName;
@@ -448,7 +442,6 @@ function NurseScheduleApp({ user, userProfile }) {
     return found ? found.name : null;
   }, [isRealAdmin, simulatedNurseName, user, mappingList]);
 
-  // 判斷目前「Member 預班功能」是否已被鎖住
   const isPreScheduleLocked = useMemo(() => {
     if (isAdmin) return false;
     if (!preScheduleOpen) return true;
@@ -473,7 +466,6 @@ function NurseScheduleApp({ user, userProfile }) {
     else document.body.classList.remove('dark-mode');
   }, [isDarkMode]);
 
-  // 初次進入自動載入雲端共享設定與 Mapping Table
   useEffect(() => {
     const loadSharedData = async () => {
       try {
@@ -503,7 +495,6 @@ function NurseScheduleApp({ user, userProfile }) {
     loadSharedData();
   }, []);
 
-  // 切換月份時自動從雲端讀取該月的共享預班表
   useEffect(() => {
     const loadMonthlySchedule = async () => {
       try {
@@ -975,7 +966,7 @@ function NurseScheduleApp({ user, userProfile }) {
                 <strong>Admin（護理長）</strong>：可編輯公告、預假上限、各班人數需求、管理人員對應表、開關「開放預班」與「顯示 Fn 班」，以及執行 AI 排班與夜班優化。
               </li>
               <li>
-                <strong>Member（單位護理師）</strong>：於預班開放期間內，登入後系統會依據 Mapping Table 自動對應姓名，您僅能填寫<strong>自己那一列</strong>的預假 (<code>R</code> / <code>公</code>)。
+                <strong>Member（單位護理師）</strong>：只要帳號在「人員帳號對應表」白名單內，即享<strong>永久免試用期限制</strong>；於預班開放期間內僅能填寫自己那一列的預假 (<code>R</code> / <code>公</code>)。
               </li>
               <li>
                 <strong>衝突調整標記</strong>：當 Admin 將 Member 的預假 <code>R</code> 手動改為 <code>D / E / N</code> 時，該格會出現橘色角標，且 AI 產生班表與夜班優化時會自動鎖定保護，絕不覆蓋。
@@ -992,28 +983,26 @@ function NurseScheduleApp({ user, userProfile }) {
             <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace', fontSize: '14px' }}>
               {`AI 護理排班系統 - 版本歷史紀錄
 
-### v9.1 (當前版本)
+### v9.2 (當前版本)
+- 新增白名單機制：在 Mapping Table (人員帳號對應表) 內的成員永久免 30 天試用期限制
+- 更新未授權/逾期提示訊息，明確告知 Email 不在白名單內並引導聯繫護理長協助
+
+### v9.1
 - 所有 Modal 視窗支援點擊外部空白處自動關閉
-- 儲存、刪除、重置預班表與登出等動作新增二次確認提示窗 (Confirm)，避免誤觸
+- 儲存、刪除、重置預班表與登出等動作新增二次確認提示窗 (Confirm)
 - 全面優化手機端 RWD 排版與觸控體驗
-- 新增管理員工程模式「模擬 Member 視角」，免多帳號即可直接測試 Member 權限與鎖定效果
+- 新增管理員工程模式「模擬 Member 視角」
 - 登入帳號統計升級為「查詢單日所有登入資料」
 
 ### v9.0
-- 新增 Admin / Member 權限控管、開放預班開關與截止時間、Fn 班開關、Mapping Table 與 R 衝突覆寫保護標記
-
-### v8.2
-- 新增管理員專屬後台儀表板
-
-### v8.1
-- 新增人力 Pool 特殊排班屬性 Tag (ND / 半 / UN) 與 2025-2027 台灣國定假日`}
+- 新增 Admin / Member 權限控管、開放預班開關與截止時間、Fn 班開關、Mapping Table 與 R 衝突覆寫保護標記`}
             </pre>
           </Modal>
         );
       case 'about':
         return (
           <Modal title="關於本系統" onClose={() => setModalContent(null)}>
-            <p>AI 護理排班系統 v9.1</p>
+            <p>AI 護理排班系統 v9.2</p>
             <p>開發者： JimmyHuang1983</p>
           </Modal>
         );
@@ -1026,7 +1015,6 @@ function NurseScheduleApp({ user, userProfile }) {
     <div>
       {renderModalContent()}
 
-      {/* 工程模式：管理員模擬 Member 視角頂部提示列 */}
       {isRealAdmin && simulatedNurseName !== null && (
         <div className="simulation-banner">
           <span>
@@ -1060,10 +1048,7 @@ function NurseScheduleApp({ user, userProfile }) {
           </button>
           {isMenuOpen && (
             <>
-              <div
-                className="menu-backdrop"
-                onClick={() => setIsMenuOpen(false)}
-              />
+              <div className="menu-backdrop" onClick={() => setIsMenuOpen(false)} />
               <div className="side-menu">
                 <ul>
                   <li>
@@ -1122,7 +1107,6 @@ function NurseScheduleApp({ user, userProfile }) {
                     </li>
                   )}
 
-                  {/* 工程模式：模擬 Member 視角 */}
                   {isRealAdmin && (
                     <li className="menu-sim-box">
                       <div className="menu-sim-title">🧪 模擬 Member 視角</div>
@@ -1222,7 +1206,7 @@ function NurseScheduleApp({ user, userProfile }) {
         </div>
         <h1>
           AI 護理排班系統
-          <span className="version-tag">v9.1</span>
+          <span className="version-tag">v9.2</span>
         </h1>
         <div className="user-info">
           {isAdmin && (
@@ -1244,7 +1228,6 @@ function NurseScheduleApp({ user, userProfile }) {
       </div>
 
       <div className="main-content">
-        {/* Member 預班狀態提示橫幅 */}
         {!isAdmin && (
           <div className={`member-status-banner ${isPreScheduleLocked ? 'locked' : 'open'}`}>
             {isPreScheduleLocked ? (
@@ -1260,13 +1243,12 @@ function NurseScheduleApp({ user, userProfile }) {
               </>
             ) : (
               <>
-                ⚠️ 您的帳號（{user.email}）尚未在「人員帳號對應表」中綁定姓名，目前為唯讀狀態，請聯繫護理長協助設定。
+                ⚠️ 您的帳號（{user.email}）目前不在單位白名單內，無法編輯預班，請聯繫護理長協助設定。
               </>
             )}
           </div>
         )}
 
-        {/* 護理長排班公告與預假上限設定區 */}
         <div className="announcement-panel">
           <div className="announcement-text-area">
             <label htmlFor="head-nurse-announcement">
@@ -1323,7 +1305,6 @@ function NurseScheduleApp({ user, userProfile }) {
           </div>
         </div>
 
-        {/* 基本參數區 */}
         <div className="inputs">
           <div className="inputs-row">
             <label>
@@ -1492,14 +1473,15 @@ function AuthPage() {
   );
 }
 
-// 試用期結束頁面
-const TrialExpiredPage = ({ user }) => (
-  <div style={{ textAlign: 'center', marginTop: '50px', padding: '20px' }}>
-    <h1>試用期已結束</h1>
-    <p>感謝您的試用！ {user.email}</p>
-    <p>
-      如需繼續使用，請聯繫管理員(jay198377@gmail.com)以開通您的帳號, 信件主旨
-      "AI護理排班系統續用申請"。
+// 不在白名單內或試用期已結束時顯示的頁面
+const NotWhitelistedPage = ({ user }) => (
+  <div style={{ textAlign: 'center', marginTop: '60px', padding: '24px' }}>
+    <h1 style={{ color: '#dc2626' }}>無法存取系統</h1>
+    <p style={{ fontSize: '1.05em', margin: '16px 0' }}>
+      您的 Email（<strong>{user.email}</strong>）<strong>不在單位白名單內</strong>，或試用期已結束。
+    </p>
+    <p style={{ color: '#475569', marginBottom: '24px' }}>
+      請找<strong>護理長（管理員）</strong>協助將您的 Email 加入「人員帳號對應表」白名單後，再重新登入使用！
     </p>
     <button onClick={() => signOut(auth)}>登出</button>
   </div>
@@ -1509,6 +1491,7 @@ const TrialExpiredPage = ({ user }) => (
 function App() {
   const [user, setUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
+  const [isInWhitelist, setIsInWhitelist] = useState(false);
   const [loading, setLoading] = useState(true);
   const [welcomeMsg, setWelcomeMsg] = useState('');
 
@@ -1517,8 +1500,11 @@ function App() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
+        // 1. 讀取使用者資料
         const userRef = doc(db, 'users', currentUser.uid);
         const docSnap = await getDoc(userRef);
+        let profileData = null;
+
         if (docSnap.exists()) {
           try {
             await updateDoc(userRef, {
@@ -1528,11 +1514,9 @@ function App() {
           } catch (updateErr) {
             console.warn('更新最近登入時間失敗:', updateErr);
           }
-          setUserProfile(docSnap.data());
+          profileData = docSnap.data();
+          setUserProfile(profileData);
         } else {
-          setWelcomeMsg(
-            `Hi, ${currentUser.displayName || currentUser.email}！歡迎加入！您已獲得一個月的完整功能試用期。`
-          );
           const newProfile = {
             email: currentUser.email,
             displayName: currentUser.displayName || '',
@@ -1542,10 +1526,33 @@ function App() {
           };
           await setDoc(userRef, newProfile);
           const newDocSnap = await getDoc(userRef);
-          setUserProfile(newDocSnap.data());
+          profileData = newDocSnap.data();
+          setUserProfile(profileData);
+        }
+
+        // 2. 檢查該 Email 是否在 Mapping Table 白名單內
+        let whitelisted = false;
+        try {
+          const mappingSnap = await getDoc(doc(db, 'sharedSettings', 'mappingTable'));
+          if (mappingSnap.exists() && Array.isArray(mappingSnap.data().list)) {
+            const emailLower = (currentUser.email || '').toLowerCase();
+            whitelisted = mappingSnap.data().list.some(
+              (item) => (item.email || '').toLowerCase() === emailLower
+            );
+          }
+        } catch (err) {
+          console.warn('檢查白名單失敗:', err);
+        }
+        setIsInWhitelist(whitelisted);
+
+        if (!docSnap.exists() && !whitelisted) {
+          setWelcomeMsg(
+            `Hi, ${currentUser.displayName || currentUser.email}！歡迎加入！您已獲得一個月的完整功能試用期。`
+          );
         }
       } else {
         setUserProfile(null);
+        setIsInWhitelist(false);
       }
       setLoading(false);
     });
@@ -1560,16 +1567,18 @@ function App() {
 
   const renderContent = () => {
     if (user && userProfile) {
-      if (userProfile.role === 'admin') {
+      // 1. 管理員或白名單成員：永久免試用期限制
+      if (userProfile.role === 'admin' || isInWhitelist) {
         return <NurseScheduleApp user={user} userProfile={userProfile} />;
       }
+      // 2. 非白名單成員：檢查 30 天試用期
       if (userProfile.trialStartedAt?.toDate) {
         const trialStartDate = userProfile.trialStartedAt.toDate();
         const trialEndDate = new Date(trialStartDate.getTime() + 30 * 24 * 60 * 60 * 1000);
         if (new Date() < trialEndDate) {
           return <NurseScheduleApp user={user} userProfile={userProfile} />;
         } else {
-          return <TrialExpiredPage user={user} />;
+          return <NotWhitelistedPage user={user} />;
         }
       }
       return (
