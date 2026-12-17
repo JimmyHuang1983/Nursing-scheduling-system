@@ -6,6 +6,7 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  onSnapshot,
   collection,
   getDocs,
   serverTimestamp,
@@ -414,6 +415,7 @@ function NurseScheduleApp({ user, userProfile }) {
   const [mappingList, setMappingList] = useState([]);
 
   const [templateStatus, setTemplateStatus] = useState('');
+  const [memberSaveStatus, setMemberSaveStatus] = useState('');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [modalContent, setModalContent] = useState(null);
@@ -496,26 +498,28 @@ function NurseScheduleApp({ user, userProfile }) {
   }, []);
 
   useEffect(() => {
-    const loadMonthlySchedule = async () => {
-      try {
-        const schSnap = await getDoc(doc(db, 'monthlySchedules', currentMonthKey));
+    const docRef = doc(db, 'monthlySchedules', currentMonthKey);
+    const unsubscribe = onSnapshot(
+      docRef,
+      (schSnap) => {
         if (schSnap.exists()) {
           const data = schSnap.data();
           if (data.schedule) {
-            setSchedule({
+            setSchedule((prev) => ({
               ...data.schedule,
-              __meta: { year: schedule.__meta.year, month: schedule.__meta.month },
-            });
+              __meta: prev.__meta || { year: schedule.__meta.year, month: schedule.__meta.month },
+            }));
             setGenerated(true);
           }
           if (data.conflictOverrides) setConflictOverrides(data.conflictOverrides);
           if (data.userPrefills) setUserPrefills(data.userPrefills);
         }
-      } catch (err) {
-        console.warn('讀取當月共享班表失敗:', err);
+      },
+      (err) => {
+        console.warn('即時監聽當月共享班表失敗:', err);
       }
-    };
-    loadMonthlySchedule();
+    );
+    return () => unsubscribe();
   }, [currentMonthKey]);
 
   const saveGlobalSettings = async (overrides = {}) => {
@@ -560,6 +564,46 @@ function NurseScheduleApp({ user, userProfile }) {
       );
     } catch (err) {
       console.error('儲存當月共享班表失敗:', err);
+    }
+  };
+
+  // Member 單列安全寫入（避免多人同時存檔時互相覆蓋）
+  const saveMemberRowOnly = async (nurseName, rowData) => {
+    try {
+      const docRef = doc(db, 'monthlySchedules', currentMonthKey);
+      await updateDoc(docRef, {
+        [`schedule.${nurseName}`]: rowData,
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    } catch (err) {
+      console.warn('單列更新失敗，嘗試 merge 寫入:', err);
+      try {
+        await setDoc(
+          doc(db, 'monthlySchedules', currentMonthKey),
+          {
+            schedule: { [nurseName]: rowData },
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        return true;
+      } catch (fallbackErr) {
+        console.error('儲存個人預班失敗:', fallbackErr);
+        return false;
+      }
+    }
+  };
+
+  const handleMemberSaveButton = async () => {
+    if (!currentUserNurseName || !schedule[currentUserNurseName]) return;
+    setMemberSaveStatus('儲存中...');
+    const ok = await saveMemberRowOnly(currentUserNurseName, schedule[currentUserNurseName]);
+    if (ok) {
+      setMemberSaveStatus(`✅ 已成功儲存您（${currentUserNurseName}）的預班紀錄！`);
+      setTimeout(() => setMemberSaveStatus(''), 4000);
+    } else {
+      setMemberSaveStatus('❌ 儲存失敗，請檢查網路連線後重試');
     }
   };
 
@@ -644,8 +688,9 @@ function NurseScheduleApp({ user, userProfile }) {
 
   const handleCellChange = (nurse, day, newValue) => {
     const oldValue = schedule[nurse]?.[day] || '';
-    const updatedSchedule = { ...schedule, [nurse]: [...schedule[nurse]] };
-    updatedSchedule[nurse][day] = newValue;
+    const updatedRow = [...schedule[nurse]];
+    updatedRow[day] = newValue;
+    const updatedSchedule = { ...schedule, [nurse]: updatedRow };
 
     const nextOverrides = JSON.parse(JSON.stringify(conflictOverrides));
     if (isAdmin) {
@@ -664,10 +709,15 @@ function NurseScheduleApp({ user, userProfile }) {
 
     setSchedule(updatedSchedule);
     setConflictOverrides(nextOverrides);
-    saveMonthlySchedule(updatedSchedule, nextOverrides, userPrefills);
+    if (isAdmin) {
+      saveMonthlySchedule(updatedSchedule, nextOverrides, userPrefills);
+    } else if (currentUserNurseName === nurse) {
+      saveMemberRowOnly(nurse, updatedRow);
+    }
   };
 
   const handleConfirm = async () => {
+    if (!isAdmin) return;
     if (generated) {
       if (!window.confirm('重新產生空白預班表將會清空本月目前的班表內容，確定要重置嗎？')) {
         return;
@@ -983,6 +1033,13 @@ function NurseScheduleApp({ user, userProfile }) {
             <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace', fontSize: '14px' }}>
               {`AI 護理排班系統 - 版本歷史紀錄
 
+### v9.3 (當前版本)
+- 升級當月班表為 Firestore onSnapshot 即時同步（多人同時預班免重新整理）
+- Member 改用單列安全寫入（updateDoc），避免同時存檔互相覆蓋
+- 新增 Member 專屬「💾 儲存並送出我的預班」按鈕與明確引導提示
+- 鎖死 handleConfirm 僅限 Admin 操作
+- 修正滑鼠懸停姓名欄「白字配白底」問題，並放大左側姓名與 Tag 字體
+
 ### v9.2 (當前版本)
 - 新增白名單機制：在 Mapping Table (人員帳號對應表) 內的成員永久免 30 天試用期限制
 - 更新未授權/逾期提示訊息，明確告知 Email 不在白名單內並引導聯繫護理長協助
@@ -1206,7 +1263,7 @@ function NurseScheduleApp({ user, userProfile }) {
         </div>
         <h1>
           AI 護理排班系統
-          <span className="version-tag">v9.2</span>
+          <span className="version-tag">v9.3</span>
         </h1>
         <div className="user-info">
           {isAdmin && (
@@ -1236,7 +1293,7 @@ function NurseScheduleApp({ user, userProfile }) {
               </>
             ) : currentUserNurseName ? (
               <>
-                ✅ 您目前已登入為 <strong>{currentUserNurseName}</strong>，僅可編輯您自己那一列的預假（R / 公）。
+                ✅ 您目前已登入為 <strong>{currentUserNurseName}</strong>，請點選自己那一列的日期選擇 <code>R</code> 或 <code>公</code>，完成後點擊下方「💾 儲存並送出我的預班」按鈕（系統亦會自動即時同步）。
                 {preScheduleDeadline && (
                   <span> 截止時間：{new Date(preScheduleDeadline).toLocaleString('zh-TW')}</span>
                 )}
@@ -1411,18 +1468,18 @@ function NurseScheduleApp({ user, userProfile }) {
           templateStatus={templateStatus}
           showFn={showFn}
           isAdmin={isAdmin}
-        />
-
-        {generated && isAdmin && (
-          <div className="actions-panel">
-            <button onClick={handleGenerate}>產生班表</button>
-            <button onClick={handleSingleOptimization} className="optimize-button">
-              夜班人力支援優化 (單次)
+        {generated && !isAdmin && !isPreScheduleLocked && currentUserNurseName && (
+          <div className="actions-panel member-save-panel">
+            <button
+              type="button"
+              className="btn-member-save"
+              onClick={handleMemberSaveButton}
+            >
+              💾 儲存並送出我的預班
             </button>
-            <button onClick={handleAutoOptimization} className="auto-optimize-button">
-              一鍵優化夜班
-            </button>
-            <button onClick={handleExportToExcel}>匯出至Excel</button>
+            {memberSaveStatus && (
+              <span className="member-save-status">{memberSaveStatus}</span>
+            )}
           </div>
         )}
 
