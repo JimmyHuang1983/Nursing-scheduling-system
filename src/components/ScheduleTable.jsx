@@ -103,6 +103,25 @@ function ScheduleTable({
   );
   const eNurses = sortByEmpId(nurseList.filter((nurse) => availableShifts['E']?.includes(nurse)));
   const nNurses = sortByEmpId(nurseList.filter((nurse) => availableShifts['N']?.includes(nurse)));
+
+  // 計算單日預假 (R) 總人數
+  const dailyRCounts = Array.from({ length: daysInMonth }, (_, day) => {
+    return nurseList.reduce((count, nurse) => {
+      return schedule[nurse] && schedule[nurse][day] === 'R' ? count + 1 : count;
+    }, 0);
+  });
+
+  // 計算每日星期與台灣國定假日資訊
+  const weekDays = ['日', '一', '二', '三', '四', '五', '六'];
+  const dayMetaList = Array.from({ length: daysInMonth }, (_, i) => {
+    const date = new Date(year, month, i + 1);
+    const dayOfWeek = date.getDay();
+    const holidayName = getNationalHolidayName(year, month, i);
+    const redDay = isRedDay(year, month, i);
+    return {
+      dayNum: i + 1,
+      weekLabel: weekDays[dayOfWeek],
+      holidayName,
       isRedDay: redDay,
     };
   });
@@ -294,7 +313,9 @@ function ScheduleTable({
                 onMouseLeave={() => setHoveredCell({ nurse: null, day: null })}
                 title={cellTooltip}
               >
-                {isConflictOverride && <span className="conflict-corner-mark" title="原預假 R"></span>}
+                {isConflictOverride && (
+                  <span className="conflict-corner-mark" title="原預假 R"></span>
+                )}
                 {isCellEditable ? (
                   <select
                     value={s || ''}
@@ -515,17 +536,6 @@ function ScheduleTable({
           <tbody>
             <tr className="spacer-row">
               <td colSpan={daysInMonth + 3}></td>
-            </tr>
-          </tbody>
-
-          <tbody>
-            {renderNurseRows(eNurses, 'E')}
-            {renderTotalRow('E')}
-          </tbody>
-
-          <tbody>
-            <tr className="spacer-row">
-              <td colSpan={daysInMonth + 2}></td>
             </tr>
           </tbody>
 
