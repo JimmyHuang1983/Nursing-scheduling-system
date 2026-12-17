@@ -17,22 +17,34 @@ import SignIn from './components/SignIn';
 import autoGenerateSchedule from './utils/autoGenerateSchedule';
 import './styles.css';
 
-// --- 通用 Modal 元件 ---
+// 取得本地 YYYY-MM-DD 日期字串
+const getTodayDateString = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+// --- 通用 Modal 元件（支援點擊框框外部關閉） ---
 const Modal = ({ title, children, onClose }) => (
-  <div className="modal-overlay">
-    <div className="modal-content">
-      <button onClick={onClose} className="modal-close-button">&times;</button>
+  <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <button onClick={onClose} className="modal-close-button" title="關閉視窗">
+        &times;
+      </button>
       <h2>{title}</h2>
       {children}
     </div>
   </div>
 );
 
-// --- 管理員專屬：登入統計與最近 5 筆登入紀錄面板 ---
+// --- 管理員專屬：單日登入統計面板 ---
 const AdminStatsModal = ({ onClose }) => {
   const [loadingStats, setLoadingStats] = useState(true);
   const [totalAccounts, setTotalAccounts] = useState(0);
-  const [recentLogins, setRecentLogins] = useState([]);
+  const [allUsersData, setAllUsersData] = useState([]);
+  const [selectedDate, setSelectedDate] = useState(getTodayDateString());
   const [statsError, setStatsError] = useState('');
 
   useEffect(() => {
@@ -46,12 +58,22 @@ const AdminStatsModal = ({ onClose }) => {
           const data = docSnap.data();
           const activeTimestamp = data.lastLoginAt || data.trialStartedAt || null;
           const timeMillis = activeTimestamp?.toMillis ? activeTimestamp.toMillis() : 0;
+          let dateStr = '';
+          if (timeMillis) {
+            const dt = new Date(timeMillis);
+            const y = dt.getFullYear();
+            const m = String(dt.getMonth() + 1).padStart(2, '0');
+            const d = String(dt.getDate()).padStart(2, '0');
+            dateStr = `${y}-${m}-${d}`;
+          }
+
           allUsers.push({
             uid: docSnap.id,
             email: data.email || '(無 Email)',
             displayName: data.displayName || '',
             role: data.role || 'user',
             timeMillis,
+            dateStr,
             formattedTime: timeMillis
               ? new Date(timeMillis).toLocaleString('zh-TW', {
                   year: 'numeric',
@@ -67,7 +89,7 @@ const AdminStatsModal = ({ onClose }) => {
 
         setTotalAccounts(allUsers.length);
         allUsers.sort((a, b) => b.timeMillis - a.timeMillis);
-        setRecentLogins(allUsers.slice(0, 5));
+        setAllUsersData(allUsers);
       } catch (err) {
         console.error('讀取使用者統計失敗:', err);
         setStatsError(
@@ -80,6 +102,11 @@ const AdminStatsModal = ({ onClose }) => {
 
     fetchUserStats();
   }, []);
+
+  // 篩選出所選單日的所有登入紀錄
+  const dailyLogins = useMemo(() => {
+    return allUsersData.filter((u) => u.dateStr === selectedDate);
+  }, [allUsersData, selectedDate]);
 
   return (
     <Modal title="📊 管理員後台：帳號登入統計" onClose={onClose}>
@@ -103,12 +130,23 @@ const AdminStatsModal = ({ onClose }) => {
             <span className="admin-kpi-value">{totalAccounts} 位</span>
           </div>
 
-          <h3 style={{ marginTop: '20px', marginBottom: '10px', fontSize: '1.05em' }}>
-            🕒 最近 5 筆登入紀錄
-          </h3>
+          <div className="admin-date-filter-row">
+            <label htmlFor="stats-date-picker">
+              <strong>📅 查詢單日登入紀錄：</strong>
+            </label>
+            <input
+              id="stats-date-picker"
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+            />
+            <span className="daily-count-pill">當日共 {dailyLogins.length} 筆</span>
+          </div>
 
-          {recentLogins.length === 0 ? (
-            <p style={{ color: '#64748b' }}>目前尚無登入紀錄。</p>
+          {dailyLogins.length === 0 ? (
+            <p style={{ color: '#64748b', textAlign: 'center', padding: '16px 0' }}>
+              {selectedDate} 當日尚無登入紀錄。
+            </p>
           ) : (
             <div className="admin-table-wrapper">
               <table className="admin-logins-table">
@@ -121,7 +159,7 @@ const AdminStatsModal = ({ onClose }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {recentLogins.map((u, idx) => (
+                  {dailyLogins.map((u, idx) => (
                     <tr key={u.uid}>
                       <td>{idx + 1}</td>
                       <td>
@@ -175,14 +213,19 @@ const MappingTableModal = ({
     const trimmedEmail = newEmail.trim().toLowerCase();
     if (!trimmedName || !trimmedEmail) return;
     setLocalList((prev) => [
-      ...prev.filter((item) => item.name !== trimmedName && item.email.toLowerCase() !== trimmedEmail),
+      ...prev.filter(
+        (item) => item.name !== trimmedName && item.email.toLowerCase() !== trimmedEmail
+      ),
       { name: trimmedName, email: trimmedEmail },
     ]);
     setNewName('');
     setNewEmail('');
   };
 
-  const handleRemoveRow = (index) => {
+  const handleRemoveRow = (index, targetItem) => {
+    if (!window.confirm(`確定要刪除「${targetItem.name} (${targetItem.email})」的對應紀錄嗎？`)) {
+      return;
+    }
     setLocalList((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -207,6 +250,9 @@ const MappingTableModal = ({
   };
 
   const handleSaveAll = async () => {
+    if (!window.confirm('確定要將目前的人員帳號對應表儲存並覆蓋雲端資料嗎？')) {
+      return;
+    }
     setSaveMsg('儲存中...');
     const ok = await onSaveMapping(localList);
     if (ok) {
@@ -225,7 +271,11 @@ const MappingTableModal = ({
           : '以下為目前系統記錄的帳號對應關係，請確認您的登入帳號是否正確對應到您的姓名。'}
       </p>
 
-      {saveMsg && <div className="template-status-msg" style={{ marginBottom: '10px' }}>{saveMsg}</div>}
+      {saveMsg && (
+        <div className="template-status-msg" style={{ marginBottom: '10px' }}>
+          {saveMsg}
+        </div>
+      )}
 
       <div className="admin-table-wrapper" style={{ maxHeight: '280px', overflowY: 'auto' }}>
         <table className="admin-logins-table">
@@ -249,18 +299,21 @@ const MappingTableModal = ({
                   currentUserEmail &&
                   item.email.toLowerCase() === currentUserEmail.toLowerCase();
                 return (
-                  <tr key={`${item.name}-${item.email}`} className={isSelf ? 'self-mapping-row' : ''}>
+                  <tr
+                    key={`${item.name}-${item.email}`}
+                    className={isSelf ? 'self-mapping-row' : ''}
+                  >
                     <td>
                       <strong>{item.name}</strong>
                       {isSelf && <span className="self-badge">我</span>}
                     </td>
-                    <td>{item.email}</td>
+                    <td className="mapping-email-cell">{item.email}</td>
                     {isAdmin && (
                       <td>
                         <button
                           type="button"
                           className="btn-mapping-del"
-                          onClick={() => handleRemoveRow(idx)}
+                          onClick={() => handleRemoveRow(idx, item)}
                         >
                           刪除
                         </button>
@@ -304,7 +357,7 @@ const MappingTableModal = ({
               onChange={(e) => setBulkText(e.target.value)}
               placeholder={'艾美麗,mary@gmail.com\n陳心怡,cindy@gmail.com'}
             />
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px' }}>
+            <div className="mapping-bulk-actions">
               <button type="button" className="btn-cloud-load" onClick={handleBulkImport}>
                 匯入至上方清單
               </button>
@@ -321,7 +374,13 @@ const MappingTableModal = ({
 
 // --- 排班主元件 ---
 function NurseScheduleApp({ user, userProfile }) {
-  const isAdmin = userProfile?.role === 'admin';
+  // 真實帳號身分
+  const isRealAdmin = userProfile?.role === 'admin';
+
+  // v9.1：工程模式「模擬 Member 視角」狀態
+  // simulatedNurseName: null(正常Admin視角) | '__UNBOUND__'(未綁定Member) | '護理師姓名'
+  const [simulatedNurseName, setSimulatedNurseName] = useState(null);
+  const isAdmin = isRealAdmin && simulatedNurseName === null;
 
   const [nurseNames, setNurseNames] = useState('');
   const [availableShifts, setAvailableShifts] = useState({ D: [], E: [], N: [], Fn: [] });
@@ -334,7 +393,6 @@ function NurseScheduleApp({ user, userProfile }) {
   const [generated, setGenerated] = useState(false);
   const [mutualSupport, setMutualSupport] = useState(false);
   const [userPrefills, setUserPrefills] = useState({});
-  // v9.0：衝突覆寫紀錄 { [nurse]: { [dayIndex]: 'R' } }
   const [conflictOverrides, setConflictOverrides] = useState({});
 
   const [params, setParams] = useState({
@@ -354,12 +412,9 @@ function NurseScheduleApp({ user, userProfile }) {
     maxDailyR: 2,
   });
 
-  // v9.0：漢堡選單全域開關與設定
   const [showFn, setShowFn] = useState(false);
   const [preScheduleOpen, setPreScheduleOpen] = useState(true);
   const [preScheduleDeadline, setPreScheduleDeadline] = useState('');
-
-  // v9.0：人員 × Email 對應表
   const [mappingList, setMappingList] = useState([]);
 
   const [templateStatus, setTemplateStatus] = useState('');
@@ -371,14 +426,27 @@ function NurseScheduleApp({ user, userProfile }) {
     schedule.__meta.month + 1
   ).padStart(2, '0')}`;
 
-  // 根據當前登入者的 Email 找出對應的護理師姓名
+  // 取得目前視角下的所有護理師名單（供模擬切換下拉選單使用）
+  const allNurseList = useMemo(() => {
+    const fromSchedule = Object.keys(schedule).filter((k) => k !== '__meta');
+    const fromInput = (nurseNames || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return Array.from(new Set([...fromSchedule, ...fromInput]));
+  }, [schedule, nurseNames]);
+
+  // 根據當前登入者（或管理員模擬狀態）找出對應的護理師姓名
   const currentUserNurseName = useMemo(() => {
+    if (isRealAdmin && simulatedNurseName !== null) {
+      return simulatedNurseName === '__UNBOUND__' ? null : simulatedNurseName;
+    }
     if (!user?.email) return null;
     const found = mappingList.find(
       (item) => item.email.toLowerCase() === user.email.toLowerCase()
     );
     return found ? found.name : null;
-  }, [user, mappingList]);
+  }, [isRealAdmin, simulatedNurseName, user, mappingList]);
 
   // 判斷目前「Member 預班功能」是否已被鎖住
   const isPreScheduleLocked = useMemo(() => {
@@ -405,7 +473,7 @@ function NurseScheduleApp({ user, userProfile }) {
     else document.body.classList.remove('dark-mode');
   }, [isDarkMode]);
 
-  // --- 初次進入自動載入雲端共享設定與 Mapping Table ---
+  // 初次進入自動載入雲端共享設定與 Mapping Table
   useEffect(() => {
     const loadSharedData = async () => {
       try {
@@ -435,7 +503,7 @@ function NurseScheduleApp({ user, userProfile }) {
     loadSharedData();
   }, []);
 
-  // --- 切換月份時自動從雲端讀取該月的共享預班表 ---
+  // 切換月份時自動從雲端讀取該月的共享預班表
   useEffect(() => {
     const loadMonthlySchedule = async () => {
       try {
@@ -459,9 +527,8 @@ function NurseScheduleApp({ user, userProfile }) {
     loadMonthlySchedule();
   }, [currentMonthKey]);
 
-  // --- 儲存全域設定與目前班表至 Firestore 共享集合 ---
   const saveGlobalSettings = async (overrides = {}) => {
-    if (!isAdmin) return;
+    if (!isRealAdmin) return;
     try {
       await setDoc(
         doc(db, 'sharedSettings', 'global'),
@@ -505,9 +572,8 @@ function NurseScheduleApp({ user, userProfile }) {
     }
   };
 
-  // --- 處理儲存/載入 Mapping Table ---
   const handleSaveMappingTable = async (newList) => {
-    if (!isAdmin) return false;
+    if (!isRealAdmin) return false;
     try {
       await setDoc(doc(db, 'sharedSettings', 'mappingTable'), {
         list: newList,
@@ -521,9 +587,11 @@ function NurseScheduleApp({ user, userProfile }) {
     }
   };
 
-  // --- 儲存設定檔至 Firebase Firestore (個人範本 + 同步共享設定) ---
   const handleSaveTemplate = async () => {
     if (!user) return;
+    if (!window.confirm('確定要將目前的人員名單、班別資格與排班設定儲存至雲端嗎？')) {
+      return;
+    }
     setTemplateStatus('儲存中...');
     try {
       const templateRef = doc(db, 'userTemplates', user.uid);
@@ -540,7 +608,7 @@ function NurseScheduleApp({ user, userProfile }) {
         preScheduleDeadline,
         updatedAt: serverTimestamp(),
       });
-      if (isAdmin) {
+      if (isRealAdmin) {
         await saveGlobalSettings();
       }
       setTemplateStatus('✅ 已成功儲存並同步至雲端！');
@@ -553,6 +621,9 @@ function NurseScheduleApp({ user, userProfile }) {
 
   const handleLoadTemplate = async () => {
     if (!user) return;
+    if (!window.confirm('載入上次設定將會覆蓋目前畫面上的名單與參數，確定要繼續嗎？')) {
+      return;
+    }
     setTemplateStatus('載入中...');
     try {
       const templateRef = doc(db, 'userTemplates', user.uid);
@@ -580,7 +651,6 @@ function NurseScheduleApp({ user, userProfile }) {
     }
   };
 
-  // --- 核心：處理儲存格異動並偵測 Admin 的衝突覆寫 (R -> D/E/N/Fn) ---
   const handleCellChange = (nurse, day, newValue) => {
     const oldValue = schedule[nurse]?.[day] || '';
     const updatedSchedule = { ...schedule, [nurse]: [...schedule[nurse]] };
@@ -588,13 +658,10 @@ function NurseScheduleApp({ user, userProfile }) {
 
     const nextOverrides = JSON.parse(JSON.stringify(conflictOverrides));
     if (isAdmin) {
-      // 如果原本是 R，而 Admin 改成了上班班別 (D/E/N/Fn) -> 加上衝突覆寫標記
       if (oldValue === 'R' && ['D', 'E', 'N', 'Fn'].includes(newValue)) {
         if (!nextOverrides[nurse]) nextOverrides[nurse] = {};
         nextOverrides[nurse][day] = 'R';
-      }
-      // 如果 Admin 把該格改回 R 或清空 '' -> 解除衝突覆寫標記
-      else if (newValue === 'R' || newValue === '') {
+      } else if (newValue === 'R' || newValue === '') {
         if (nextOverrides[nurse]?.[day]) {
           delete nextOverrides[nurse][day];
           if (Object.keys(nextOverrides[nurse]).length === 0) {
@@ -610,6 +677,11 @@ function NurseScheduleApp({ user, userProfile }) {
   };
 
   const handleConfirm = async () => {
+    if (generated) {
+      if (!window.confirm('重新產生空白預班表將會清空本月目前的班表內容，確定要重置嗎？')) {
+        return;
+      }
+    }
     const names = (nurseNames || '')
       .split(',')
       .map((name) => name.trim())
@@ -622,7 +694,7 @@ function NurseScheduleApp({ user, userProfile }) {
     setUserPrefills({});
     setConflictOverrides({});
     setGenerated(true);
-    if (isAdmin) {
+    if (isRealAdmin) {
       await saveGlobalSettings();
       await saveMonthlySchedule(initialSchedule, {}, {});
     }
@@ -641,7 +713,7 @@ function NurseScheduleApp({ user, userProfile }) {
       { showFn, conflictOverrides }
     );
     setSchedule(newSchedule);
-    if (isAdmin) {
+    if (isRealAdmin) {
       await saveMonthlySchedule(newSchedule, conflictOverrides, nextPrefills);
     }
   };
@@ -734,7 +806,6 @@ function NurseScheduleApp({ user, userProfile }) {
     return max <= params.maxConsecutive;
   };
 
-  // 檢查交換時該格是否受保護（不可動原本的 R 或 conflictOverrides）
   const isProtectedForSwap = (sch, nurse, day) => {
     if (sch[nurse]?.[day] === 'R' || sch[nurse]?.[day] === '公') return true;
     if (conflictOverrides?.[nurse]?.[day]) return true;
@@ -871,12 +942,16 @@ function NurseScheduleApp({ user, userProfile }) {
   const handleToggleShowFn = async () => {
     const nextVal = !showFn;
     setShowFn(nextVal);
-    if (isAdmin) {
+    if (isRealAdmin) {
       await saveGlobalSettings({ showFn: nextVal });
     }
   };
 
-  const handleLogout = () => signOut(auth);
+  const handleLogout = () => {
+    if (window.confirm('確定要登出系統嗎？')) {
+      signOut(auth);
+    }
+  };
 
   const renderModalContent = () => {
     switch (modalContent) {
@@ -905,6 +980,9 @@ function NurseScheduleApp({ user, userProfile }) {
               <li>
                 <strong>衝突調整標記</strong>：當 Admin 將 Member 的預假 <code>R</code> 手動改為 <code>D / E / N</code> 時，該格會出現橘色角標，且 AI 產生班表與夜班優化時會自動鎖定保護，絕不覆蓋。
               </li>
+              <li>
+                <strong>關閉視窗技巧</strong>：所有彈出視窗除了右上角 <code>×</code> 外，點擊視窗外灰色區域即可快速關閉。
+              </li>
             </ul>
           </Modal>
         );
@@ -914,16 +992,18 @@ function NurseScheduleApp({ user, userProfile }) {
             <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace', fontSize: '14px' }}>
               {`AI 護理排班系統 - 版本歷史紀錄
 
-### v9.0 (當前版本)
-- 新增 Admin / Member 完整權限控管（公告、預假上限、人力需求僅 Admin 可編輯）
-- 新增漢堡選單「開放預班」開關與截止日期設定（到期自動鎖定 Member 預班）
-- 新增漢堡選單「顯示 Fn 班」開關（預設 OFF 隱藏所有 Fn 班設定與顯示）
-- 新增 Firestore 共享「人員與帳號對應表 (Mapping Table)」，支援批次匯入與 Member 唯讀核對
-- 新增 Member 手機登入自動鎖定僅可編輯自己的列並自動聚焦
-- 新增 Admin 衝突調整標記（R -> D/E/N），AI 排班與夜班優化時自動鎖定保護
+### v9.1 (當前版本)
+- 所有 Modal 視窗支援點擊外部空白處自動關閉
+- 儲存、刪除、重置預班表與登出等動作新增二次確認提示窗 (Confirm)，避免誤觸
+- 全面優化手機端 RWD 排版與觸控體驗
+- 新增管理員工程模式「模擬 Member 視角」，免多帳號即可直接測試 Member 權限與鎖定效果
+- 登入帳號統計升級為「查詢單日所有登入資料」
+
+### v9.0
+- 新增 Admin / Member 權限控管、開放預班開關與截止時間、Fn 班開關、Mapping Table 與 R 衝突覆寫保護標記
 
 ### v8.2
-- 新增管理員專屬後台儀表板：顯示總登入帳號數與最近 5 筆登入紀錄
+- 新增管理員專屬後台儀表板
 
 ### v8.1
 - 新增人力 Pool 特殊排班屬性 Tag (ND / 半 / UN) 與 2025-2027 台灣國定假日`}
@@ -933,7 +1013,7 @@ function NurseScheduleApp({ user, userProfile }) {
       case 'about':
         return (
           <Modal title="關於本系統" onClose={() => setModalContent(null)}>
-            <p>AI 護理排班系統 v9.0</p>
+            <p>AI 護理排班系統 v9.1</p>
             <p>開發者： JimmyHuang1983</p>
           </Modal>
         );
@@ -945,148 +1025,204 @@ function NurseScheduleApp({ user, userProfile }) {
   return (
     <div>
       {renderModalContent()}
+
+      {/* 工程模式：管理員模擬 Member 視角頂部提示列 */}
+      {isRealAdmin && simulatedNurseName !== null && (
+        <div className="simulation-banner">
+          <span>
+            🧪 <strong>工程模擬模式</strong>：您目前正以{' '}
+            <strong>
+              {simulatedNurseName === '__UNBOUND__'
+                ? '未綁定帳號的 Member'
+                : `Member「${simulatedNurseName}」`}
+            </strong>{' '}
+            的視角檢視網頁
+          </span>
+          <button
+            type="button"
+            className="btn-exit-sim"
+            onClick={() => setSimulatedNurseName(null)}
+          >
+            切回管理員視角
+          </button>
+        </div>
+      )}
+
       <div className="header-bar">
-        <div
-          className="hamburger-container"
-          onMouseEnter={() => setIsMenuOpen(true)}
-          onMouseLeave={() => setIsMenuOpen(false)}
-        >
-          <button className="hamburger-menu">&#9776;</button>
+        <div className="hamburger-container">
+          <button
+            type="button"
+            className="hamburger-menu"
+            onClick={() => setIsMenuOpen((prev) => !prev)}
+            aria-label="開啟選單"
+          >
+            &#9776;
+          </button>
           {isMenuOpen && (
-            <div className="side-menu">
-              <ul>
-                <li>
-                  <div className="menu-item">
-                    <span>深色模式</span>
-                    <label className="toggle-switch">
-                      <input
-                        type="checkbox"
-                        checked={isDarkMode}
-                        onChange={() => setIsDarkMode(!isDarkMode)}
-                      />
-                      <span className="slider"></span>
-                    </label>
-                  </div>
-                </li>
-
-                <li>
-                  <div className="menu-item">
-                    <span>顯示 Fn 班</span>
-                    <label className="toggle-switch">
-                      <input
-                        type="checkbox"
-                        checked={showFn}
-                        onChange={handleToggleShowFn}
-                      />
-                      <span className="slider"></span>
-                    </label>
-                  </div>
-                </li>
-
-                {isAdmin && (
-                  <li className="menu-preschedule-box">
+            <>
+              <div
+                className="menu-backdrop"
+                onClick={() => setIsMenuOpen(false)}
+              />
+              <div className="side-menu">
+                <ul>
+                  <li>
                     <div className="menu-item">
-                      <span style={{ fontWeight: 600 }}>開放預班</span>
+                      <span>深色模式</span>
                       <label className="toggle-switch">
                         <input
                           type="checkbox"
-                          checked={preScheduleOpen}
-                          onChange={handleTogglePreSchedule}
+                          checked={isDarkMode}
+                          onChange={() => setIsDarkMode(!isDarkMode)}
                         />
                         <span className="slider"></span>
                       </label>
                     </div>
-                    {preScheduleOpen && (
-                      <div className="menu-deadline-input">
-                        <label>
-                          截止時間：
+                  </li>
+
+                  <li>
+                    <div className="menu-item">
+                      <span>顯示 Fn 班</span>
+                      <label className="toggle-switch">
+                        <input
+                          type="checkbox"
+                          checked={showFn}
+                          onChange={handleToggleShowFn}
+                        />
+                        <span className="slider"></span>
+                      </label>
+                    </div>
+                  </li>
+
+                  {isRealAdmin && (
+                    <li className="menu-preschedule-box">
+                      <div className="menu-item">
+                        <span style={{ fontWeight: 600 }}>開放預班</span>
+                        <label className="toggle-switch">
                           <input
-                            type="datetime-local"
-                            value={preScheduleDeadline}
-                            onChange={(e) => handleDeadlineChange(e.target.value)}
+                            type="checkbox"
+                            checked={preScheduleOpen}
+                            onChange={handleTogglePreSchedule}
                           />
+                          <span className="slider"></span>
                         </label>
                       </div>
-                    )}
-                  </li>
-                )}
+                      {preScheduleOpen && (
+                        <div className="menu-deadline-input">
+                          <label>
+                            截止時間：
+                            <input
+                              type="datetime-local"
+                              value={preScheduleDeadline}
+                              onChange={(e) => handleDeadlineChange(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </li>
+                  )}
 
-                <li>
-                  <button
-                    className="menu-item-button"
-                    onClick={() => {
-                      setModalContent('mappingTable');
-                      setIsMenuOpen(false);
-                    }}
-                  >
-                    👥 人員帳號對應表
-                  </button>
-                </li>
+                  {/* 工程模式：模擬 Member 視角 */}
+                  {isRealAdmin && (
+                    <li className="menu-sim-box">
+                      <div className="menu-sim-title">🧪 模擬 Member 視角</div>
+                      <select
+                        className="menu-sim-select"
+                        value={simulatedNurseName ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSimulatedNurseName(val === '' ? null : val);
+                          setIsMenuOpen(false);
+                        }}
+                      >
+                        <option value="">-- 正常 Admin 管理員視角 --</option>
+                        <option value="__UNBOUND__">未綁定帳號的訪客 (唯讀)</option>
+                        {allNurseList.map((name) => (
+                          <option key={name} value={name}>
+                            模擬：{name}
+                          </option>
+                        ))}
+                      </select>
+                    </li>
+                  )}
 
-                {isAdmin && (
                   <li>
                     <button
-                      className="menu-item-button admin-menu-highlight"
+                      className="menu-item-button"
                       onClick={() => {
-                        setModalContent('adminStats');
+                        setModalContent('mappingTable');
                         setIsMenuOpen(false);
                       }}
                     >
-                      📊 登入帳號統計 (管理員)
+                      👥 人員帳號對應表
                     </button>
                   </li>
-                )}
 
-                <li>
-                  <button
-                    className="menu-item-button"
-                    onClick={() => {
-                      setModalContent('guide');
-                      setIsMenuOpen(false);
-                    }}
-                  >
-                    使用說明
-                  </button>
-                </li>
-                <li>
-                  <button
-                    className="menu-item-button"
-                    onClick={() => {
-                      setModalContent('history');
-                      setIsMenuOpen(false);
-                    }}
-                  >
-                    版本歷史
-                  </button>
-                </li>
-                <li>
-                  <a
-                    href="mailto:jay198377@gmail.com?subject=AI護理排班系統 問題回報/功能建議"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="menu-item-link"
-                  >
-                    問題回報 / 功能建議
-                  </a>
-                </li>
-                <li>
-                  <button
-                    className="menu-item-button"
-                    onClick={() => {
-                      setModalContent('about');
-                      setIsMenuOpen(false);
-                    }}
-                  >
-                    關於
-                  </button>
-                </li>
-              </ul>
-            </div>
+                  {isRealAdmin && (
+                    <li>
+                      <button
+                        className="menu-item-button admin-menu-highlight"
+                        onClick={() => {
+                          setModalContent('adminStats');
+                          setIsMenuOpen(false);
+                        }}
+                      >
+                        📊 登入帳號統計 (管理員)
+                      </button>
+                    </li>
+                  )}
+
+                  <li>
+                    <button
+                      className="menu-item-button"
+                      onClick={() => {
+                        setModalContent('guide');
+                        setIsMenuOpen(false);
+                      }}
+                    >
+                      使用說明
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      className="menu-item-button"
+                      onClick={() => {
+                        setModalContent('history');
+                        setIsMenuOpen(false);
+                      }}
+                    >
+                      版本歷史
+                    </button>
+                  </li>
+                  <li>
+                    <a
+                      href="mailto:jay198377@gmail.com?subject=AI護理排班系統 問題回報/功能建議"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="menu-item-link"
+                    >
+                      問題回報 / 功能建議
+                    </a>
+                  </li>
+                  <li>
+                    <button
+                      className="menu-item-button"
+                      onClick={() => {
+                        setModalContent('about');
+                        setIsMenuOpen(false);
+                      }}
+                    >
+                      關於
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            </>
           )}
         </div>
         <h1>
           AI 護理排班系統
-          <span className="version-tag">v9.0</span>
+          <span className="version-tag">v9.1</span>
         </h1>
         <div className="user-info">
           {isAdmin && (
@@ -1094,13 +1230,13 @@ function NurseScheduleApp({ user, userProfile }) {
               type="button"
               className="btn-admin-quick"
               onClick={() => setModalContent('adminStats')}
-              title="查看總登入人數與最近 5 筆登入紀錄"
+              title="查看單日登入統計"
             >
               📊 登入統計
             </button>
           )}
-          <span>
-            歡迎, {currentUserNurseName || user.displayName || user.email}
+          <span className="welcome-text">
+            {currentUserNurseName || user.displayName || user.email}
             {isAdmin ? ' (管理員)' : ''}
           </span>
           <button onClick={handleLogout}>登出</button>
@@ -1189,46 +1325,54 @@ function NurseScheduleApp({ user, userProfile }) {
 
         {/* 基本參數區 */}
         <div className="inputs">
-          <label>
-            月份選擇:
-            <input
-              type="month"
-              value={`${schedule.__meta.year}-${String(
-                schedule.__meta.month + 1
-              ).padStart(2, '0')}`}
-              onChange={(e) =>
-                handleDateChange(
-                  parseInt(e.target.value.split('-')[0]),
-                  parseInt(e.target.value.split('-')[1]) - 1
-                )
-              }
-            />
-          </label>
-          <br />
-          <label>
-            各班每日人數需求： D:
-            <input
-              type="number"
-              disabled={!isAdmin}
-              value={params.D}
-              onChange={(e) => setParams({ ...params, D: parseInt(e.target.value) || 0 })}
-            />
-            E:
-            <input
-              type="number"
-              disabled={!isAdmin}
-              value={params.E}
-              onChange={(e) => setParams({ ...params, E: parseInt(e.target.value) || 0 })}
-            />
-            N:
-            <input
-              type="number"
-              disabled={!isAdmin}
-              value={params.N}
-              onChange={(e) => setParams({ ...params, N: parseInt(e.target.value) || 0 })}
-            />
+          <div className="inputs-row">
+            <label>
+              月份選擇:
+              <input
+                type="month"
+                value={`${schedule.__meta.year}-${String(
+                  schedule.__meta.month + 1
+                ).padStart(2, '0')}`}
+                onChange={(e) =>
+                  handleDateChange(
+                    parseInt(e.target.value.split('-')[0]),
+                    parseInt(e.target.value.split('-')[1]) - 1
+                  )
+                }
+              />
+            </label>
+          </div>
+          <div className="inputs-row">
+            <span className="inputs-group-label">各班每日人數需求：</span>
+            <label>
+              D:
+              <input
+                type="number"
+                disabled={!isAdmin}
+                value={params.D}
+                onChange={(e) => setParams({ ...params, D: parseInt(e.target.value) || 0 })}
+              />
+            </label>
+            <label>
+              E:
+              <input
+                type="number"
+                disabled={!isAdmin}
+                value={params.E}
+                onChange={(e) => setParams({ ...params, E: parseInt(e.target.value) || 0 })}
+              />
+            </label>
+            <label>
+              N:
+              <input
+                type="number"
+                disabled={!isAdmin}
+                value={params.N}
+                onChange={(e) => setParams({ ...params, N: parseInt(e.target.value) || 0 })}
+              />
+            </label>
             {showFn && (
-              <>
+              <label>
                 Fn:
                 <input
                   type="number"
@@ -1236,39 +1380,40 @@ function NurseScheduleApp({ user, userProfile }) {
                   value={params.Fn}
                   onChange={(e) => setParams({ ...params, Fn: parseInt(e.target.value) || 0 })}
                 />
-              </>
+              </label>
             )}
-          </label>
-          <br />
-          <label>
-            每人本月應休天數：
-            <input
-              type="number"
-              disabled={!isAdmin}
-              value={params.minOff}
-              onChange={(e) => setParams({ ...params, minOff: parseInt(e.target.value) || 0 })}
-            />
-          </label>
-          <label>
-            最多連上天數：
-            <input
-              type="number"
-              disabled={!isAdmin}
-              value={params.maxConsecutive}
-              onChange={(e) =>
-                setParams({ ...params, maxConsecutive: parseInt(e.target.value) || 0 })
-              }
-            />
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={mutualSupport}
-              onChange={(e) => setMutualSupport(e.target.checked)}
-            />
-            夜班人力互相支援
-          </label>
+          </div>
+          <div className="inputs-row">
+            <label>
+              每人本月應休天數：
+              <input
+                type="number"
+                disabled={!isAdmin}
+                value={params.minOff}
+                onChange={(e) => setParams({ ...params, minOff: parseInt(e.target.value) || 0 })}
+              />
+            </label>
+            <label>
+              最多連上天數：
+              <input
+                type="number"
+                disabled={!isAdmin}
+                value={params.maxConsecutive}
+                onChange={(e) =>
+                  setParams({ ...params, maxConsecutive: parseInt(e.target.value) || 0 })
+                }
+              />
+            </label>
+            <label className="checkbox-inline-label">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={mutualSupport}
+                onChange={(e) => setMutualSupport(e.target.checked)}
+              />
+              夜班人力互相支援
+            </label>
+          </div>
         </div>
 
         <InputPanel
@@ -1326,12 +1471,13 @@ function NurseScheduleApp({ user, userProfile }) {
 // 登入頁面
 function AuthPage() {
   return (
-    <div>
-      <h1 style={{ marginBottom: '40px', textAlign: 'center' }}>AI 護理排班系統</h1>
+    <div style={{ padding: '20px' }}>
+      <h1 style={{ marginBottom: '30px', textAlign: 'center' }}>AI 護理排班系統</h1>
       <div style={{ display: 'flex', justifyContent: 'center' }}>
         <div
           style={{
-            width: '400px',
+            width: '100%',
+            maxWidth: '400px',
             padding: '30px',
             border: '1px solid #ddd',
             borderRadius: '8px',
