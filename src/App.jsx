@@ -981,11 +981,10 @@ function NurseScheduleApp({ user, userProfile }) {
   };
 
   const handleToggleShowFn = async () => {
+    if (!isRealAdmin) return;
     const nextVal = !showFn;
     setShowFn(nextVal);
-    if (isRealAdmin) {
-      await saveGlobalSettings({ showFn: nextVal });
-    }
+    await saveGlobalSettings({ showFn: nextVal });
   };
 
   const handleLogout = () => {
@@ -1121,6 +1120,7 @@ function NurseScheduleApp({ user, userProfile }) {
                       </label>
                     </div>
                   </li>
+                 {isRealAdmin && (
 
                   <li>
                     <div className="menu-item">
@@ -1132,9 +1132,10 @@ function NurseScheduleApp({ user, userProfile }) {
                           onChange={handleToggleShowFn}
                         />
                         <span className="slider"></span>
-                      </label>
+                      </label>	
                     </div>
                   </li>
+                 )}
 
                   {isRealAdmin && (
                     <li className="menu-preschedule-box">
